@@ -56,6 +56,11 @@
             android:theme="@style/Theme.ReelRein.Gate" />
 
         <service
+            android:name=".Watchdog"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <service
             android:name=".LaunchWatcher"
             android:exported="false"
             android:foregroundServiceType="specialUse">

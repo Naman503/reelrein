@@ -360,8 +360,25 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     }
 
     /** Bank-safe mode: switch accessibility off until the watcher sees Instagram again. */
+    private var sleepRetried = false
+    private fun sleepRunnable(): Runnable = sleep
+
     private val sleep = Runnable {
         if (igInFront) return@Runnable
+        // Only sleep if the watcher that wakes us is really running; otherwise stay on.
+        if (!LaunchWatcher.alive) {
+            LaunchWatcher.sync(this)
+            if (!sleepRetried) {
+                sleepRetried = true
+                handler.postDelayed(sleepRunnable(), 2_000)
+            } else {
+                debug { "bank-safe: watcher not running, staying on" }
+                Usage.count("bank_safe_stay_on")
+                sleepRetried = false
+            }
+            return@Runnable
+        }
+        sleepRetried = false
         debug { "bank-safe: switching off" }
         sleepingOnPurpose = true
         Usage.count("bank_safe_sleep")
@@ -1080,6 +1097,13 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
 
     companion object {
         private var instanceRef = WeakReference<ReelReinService>(null)
+
+        /** Debug-log line from outside the service (the watcher, the watchdog). */
+        fun debugLog(ctx: android.content.Context, msg: String) {
+            if (!Keys.prefs(ctx).getBoolean(Keys.DEBUG_LOG, false)) return
+            Log.i(TAG, msg)
+            DebugFile.append(ctx, msg)
+        }
 
         enum class Preview { PAUSE, TIMES_UP, HUD }
 
