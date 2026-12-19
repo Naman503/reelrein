@@ -138,6 +138,8 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
                 android.content.Intent.ACTION_SCREEN_OFF, android.content.Intent.ACTION_DREAMING_STARTED -> {
                     debug { if (i.action == android.content.Intent.ACTION_SCREEN_OFF) "screen off" else "screensaver on" }
                     screenLocked = true
+                    overlays.hideHud()
+                    overlays.hideCover()
                     if (igInFront && awaySince == 0L) {
                         accrue()
                         flushTime()
@@ -204,6 +206,13 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             overlays.showCover()
         }
         if (pkg == IgSignatures.PACKAGE && igInFront) scheduleSurfaceCheck(400)
+        // Instagram finished launching on top of the pause screen: cover it and bring the
+        // pause screen back right now, not after the usual settle delay.
+        if (pkg == IgSignatures.PACKAGE && overlays.fullShowing && !Gate.resumed) {
+            overlays.showCover()
+            scheduleReconcile(0)
+            return
+        }
         scheduleReconcile(RECONCILE_MS)
     }
 
@@ -238,10 +247,13 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             }
             top == packageName -> Unit // the pause screen or ReelRein's own settings
             top == null -> Unit
+            // Notification shade, control centre and the like slide over Instagram: not leaving.
+            top in IgSignatures.SYSTEM_SHEETS -> Unit
             else -> {
                 overlays.hideCover()
                 if (igInFront) {
                     debug { "left Instagram for $top" }
+                    state.leftForCall = top in IgSignatures.CALL_APPS
                     val fromPause = overlays.fullShowing
                     if (fromPause) screenLeft("home")
                     overlays.hideFull()
@@ -306,7 +318,9 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         handler.removeCallbacks(tick)
         handler.post(tick)
 
-        if (state.session != null && now() - state.lastLeftAt < relockMs()) {
+        val sameSession = state.stillSameSession(relockMs())
+        state.leftForCall = false
+        if (sameSession) {
             // Came back quickly (share sheet, notification, app switch): same session.
             Usage.count("session_resumed")
             debug { "enter Instagram: same session" }
@@ -960,7 +974,9 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
 
     private fun refreshHud() {
         val s = state.session
-        val want = igInFront && s != null && !overlays.fullShowing && !state.hudHidden &&
+        // Never over the lock screen: the pill would show your Reels stats to anyone.
+        val locked = screenLocked || awaySince > 0 || keyguardLocked()
+        val want = igInFront && s != null && !overlays.fullShowing && !state.hudHidden && !locked &&
             prefs.getBoolean(Keys.HUD, true) &&
             (onReels || !prefs.getBoolean(Keys.HUD_REELS_ONLY, false))
         if (!want || s == null) {
@@ -1111,7 +1127,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             val p = Keys.prefs(ctx)
             if (!p.getBoolean(Keys.INTERCEPT, true)) return false
             val relock = p.getInt(Keys.RELOCK_SECONDS, DEFAULT_RELOCK_S) * 1_000L
-            return !(SessionState.session != null && SystemClock.elapsedRealtime() - SessionState.lastLeftAt < relock)
+            return !SessionState.stillSameSession(relock)
         }
 
         /** Debug-log line from outside the service (the watcher, the watchdog). */
@@ -1145,7 +1161,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         private const val CAP_REMIND_EVERY = 25
         private const val COVER_SETTLE_MS = 80L // after the pause screen's first frame
         private const val RECONCILE_MS = 250L
-        private const val GATE_REOPEN_MS = 1_200L
+        private const val GATE_REOPEN_MS = 500L
         private const val KILL_RETRY_MS = 60_000L
         private const val LOCK_SLIDE_FRACTION = 0.14f // how far the lock gesture slides
         private const val ESCALATE_STEP_S = 3

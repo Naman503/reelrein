@@ -24,6 +24,20 @@ object IgSignatures {
      * Windows that show up with the home screen (Google Discover feed, vivo's control centre).
      * While Instagram is parked behind the pause screen, these don't mean you left.
      */
+    /**
+     * System sheets that slide over Instagram without replacing it: notification shade,
+     * control centre, volume, fingerprint, vivo's animations. Not "leaving Instagram".
+     */
+    val SYSTEM_SHEETS = setOf(
+        "com.android.systemui", "com.vivo.systemuiplugin", "com.vivo.upslide", "com.vivo.globalanimation",
+        "com.vivo.fingerprintui", "com.vivo.nightpearl", "android",
+    )
+
+    /** A phone call took over: coming back afterwards continues the session. */
+    val CALL_APPS = setOf(
+        "com.android.incallui", "com.google.android.dialer", "com.android.dialer", "com.samsung.android.incallui",
+    )
+
     val LAUNCHER_COMPANIONS = setOf(
         "com.google.android.googlequicksearchbox", "com.google.android.apps.nexuslauncher",
         "com.vivo.upslide", "com.bbk.launcher2", "com.android.launcher3", "com.miui.home", "com.sec.android.app.launcher",
