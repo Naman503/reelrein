@@ -528,6 +528,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     }
 
     private fun showTimesUp(s: Session) {
+        debug { "time's up after ${s.usedMs / 1000} s (limit ${s.limitMs?.div(1000)} s)" }
         s.timesUpShown = true
         speed.forget()
         Usage.count("times_up")

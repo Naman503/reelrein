@@ -18,7 +18,7 @@ gate_up() { focus | grep -q "GateActivity"; }
 
 # Pixel colour "r g b" at x y (1080x2400 phone; raw screencap has a 16-byte header).
 px() { adb exec-out screencap | dd bs=1 skip=$((16 + ($2*1080 + $1)*4)) count=3 2>/dev/null | od -An -tu1 | xargs; }
-dialcap() { set -- $(px "$1" "$2"); [ "${3:-0}" -gt 190 ] && [ "${1:-0}" -gt 100 ] && [ "${1:-0}" -lt 190 ]; }
+dialcap() { set -- $(px "$1" "$2"); [ "${3:-0}" -gt 190 ] && [ "${1:-0}" -gt 100 ]; } # arc start: lavender, or the white knob at low minutes
 lavender() { set -- $(px "$1" "$2"); [ "${1:-0}" -gt 170 ] && [ "${3:-0}" -gt 200 ] && [ "${2:-0}" -lt 215 ]; }
 in_front() { focus | grep -q "$1"; }
 # Tap only while the expected app is in front, never on whatever else is showing.
@@ -33,6 +33,8 @@ through_gate() {
   for _ in $(seq 1 10); do dialcap 330 1125 && break; sleep 0.3; done
   dialcap 330 1125 || { echo "FAIL gate: dial stage not shown"; [ -n "${SHOTS:-}" ] && adb exec-out screencap -p > "$SHOTS/fail-$RUN.png"; return 1; }
   sleep 0.4
+  # MIN1=1: drag the dial's knob all the way to the start (1 min) before opening.
+  [ -n "${MIN1:-}" ] && in_front GateActivity && { adb shell input swipe 342 690 290 1135 700; sleep 0.6; }
   safe_tap GateActivity 540 1893; sleep 1.5
   in_front "com.instagram" || { echo "FAIL gate: Instagram not in front after Open"; adb shell run-as $PKG cat files/debug.log | tail -5; return 1; }
 }
@@ -97,6 +99,23 @@ t_panel() {
   safe_tap com.instagram 540 173
 }
 
+# 1-minute limit, stay on Reels, expect the time's-up screen and Instagram's sound to stop.
+t_timesup() {
+  home; sleep 12   # past the re-lock time, so it's a new open
+  open_ig
+  for _ in $(seq 1 16); do gate_up && break; sleep 0.5; done
+  MIN1=1 through_gate || return
+  to_reels; mark timesup; sleep 3
+  uid=$(adb shell pm list packages -U $IG | grep -o "uid:[0-9]*" | cut -d: -f2)
+  adb shell dumpsys audio | grep "AudioPlaybackConfiguration" | grep "u/pid:$uid/" | grep -q "state:started" && echo "INFO timesup: Instagram playing before time's up" || echo "INFO timesup: no Instagram sound before time's up (check is weak)"
+  for _ in $(seq 1 32); do gate_up && break; sleep 5; done
+  check timesup "time's up after"
+  gate_up && echo "PASS timesup: time's up screen in front" || echo "FAIL timesup: in front is $(focus)"
+  sleep 2
+  uid=$(adb shell pm list packages -U $IG | grep -o "uid:[0-9]*" | cut -d: -f2)
+  if adb shell dumpsys audio | grep "AudioPlaybackConfiguration" | grep "u/pid:$uid/" | grep -q "state:started"; then echo "FAIL timesup: Instagram still playing sound"; else echo "PASS timesup: no Instagram sound"; fi
+}
+
 t_session() {
   t_open; through_gate || return
   mark session; to_reels; sleep 5
@@ -111,6 +130,19 @@ t_session() {
 # so the screen can time out.
 trap 'adb shell input keyevent KEYCODE_HOME >/dev/null 2>&1' EXIT
 
+# Test runs count as real use (reels, opens, time). Save the stats before testing and put them
+# back after, so the owner's numbers stay theirs. Restoring restarts ReelRein's process (it
+# comes straight back: sticky service; accessibility rebinds when Instagram opens).
+SNAP=${STATS_SNAP:-$HOME/.cache/reelrein-stats-before-tests.xml}
+stats_save() { mkdir -p "$(dirname "$SNAP")"; adb shell run-as $PKG cat shared_prefs/stats.xml > "$SNAP" && echo "INFO stats saved to $SNAP"; }
+stats_restore() {
+  [ -s "$SNAP" ] || { echo "FAIL stats: no snapshot at $SNAP"; return 1; }
+  adb exec-in run-as $PKG sh -c 'cat > shared_prefs/stats.xml' < "$SNAP"
+  pid=$(adb shell pidof $PKG | tr -d '\r'); [ -n "$pid" ] && adb shell run-as $PKG kill -9 "$pid"
+  sleep 3
+  adb shell run-as $PKG cat shared_prefs/stats.xml | cmp -s - "$SNAP" && echo "PASS stats restored" || echo "FAIL stats: file differs after restore"
+}
+
 case "${1:-all}" in
   open) t_open ;;
   shade) t_shade ;;
@@ -118,5 +150,8 @@ case "${1:-all}" in
   scroll) t_scroll ;;
   ads) t_ads ;;
   panel) t_panel ;;
+  timesup) t_timesup ;;
+  stats-save) stats_save ;;
+  stats-restore) stats_restore ;;
   all) t_session ;;
 esac
