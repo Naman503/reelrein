@@ -91,6 +91,7 @@ class GateActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         Gate.log("leave hint (finishing=$isFinishing)")
+        Gate.lastLeaveHintAt = android.os.SystemClock.elapsedRealtime()
         if (!isFinishing) Gate.onLeave?.invoke()
     }
 
@@ -126,6 +127,8 @@ object Gate {
     var onLeave: (() -> Unit)? = null
     var onResumed: (() -> Unit)? = null
     @Volatile var resumed = false
+    /** When Home/recents was last pressed on this screen (elapsedRealtime). */
+    @Volatile var lastLeaveHintAt = 0L
     var log: (String) -> Unit = {}
 
     /** The empty early screen the bank-safe watcher puts up while ReelRein wakes. */

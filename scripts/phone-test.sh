@@ -66,9 +66,9 @@ t_scroll() {
     adb shell input swipe 540 1700 540 500 180; sleep 4
   done
   sleep 2
-  n=$(since scroll | grep -c "lock on: LOCKED"); e=$(since scroll | grep -c "engage LOCK")
+  n=$(since scroll | grep -c -e "lock on: LOCKED" -e "ad on screen"); e=$(since scroll | grep -c "engage LOCK")
   nh=$(since scroll | grep -c "lock on: NO_HINT")
-  [ "$n" -ge 3 ] && echo "PASS scroll: $n/4 reels locked at 2x ($e presses, $nh no-2x)" || echo "FAIL scroll: only $n/4 locked ($e presses, $nh no-2x)"
+  [ "$n" -ge 3 ] && echo "PASS scroll: $n/4 reels locked at 2x or skipped as ads ($e presses, $nh no-2x)" || echo "FAIL scroll: only $n/4 locked or ad-skipped ($e presses, $nh no-2x)"
   since scroll | grep -o "LOCKED after [0-9]* ms" | awk '{s+=$3; c++} END {if (c) printf "INFO scroll: average lock %d ms\n", s/c}'
 }
 

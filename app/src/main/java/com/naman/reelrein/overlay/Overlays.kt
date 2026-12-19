@@ -1021,8 +1021,10 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
     }
 
     private fun fadeContents(pill: LinearLayout, bar: View, alpha: Float, ms: Long) {
-        for (i in 0 until pill.childCount) pill.getChildAt(i).animate().alpha(alpha).setDuration(ms).start()
-        bar.animate().alpha(alpha).setDuration(ms).start()
+        // ObjectAnimators, not view.animate(): that one is shared with the counter's bounce and
+        // would take over its duration and overshoot.
+        for (i in 0 until pill.childCount) ObjectAnimator.ofFloat(pill.getChildAt(i), View.ALPHA, alpha).setDuration(ms).start()
+        ObjectAnimator.ofFloat(bar, View.ALPHA, alpha).setDuration(ms).start()
     }
 
     private fun bounce(v: View) {

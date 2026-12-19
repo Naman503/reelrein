@@ -99,7 +99,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             log = { m -> debug { m } },
             lockConfirmed = { now() - lockToastAt < 2_500 || visibleText(IgSignatures.TOAST_LOCKED, anyApp = true) },
             onResult = ::onLockResult,
-            shouldStop = { isAdOnScreen() || autoScroll.sheetOpen() },
+            shouldStop = { topAppPackage() != IgSignatures.PACKAGE || isAdOnScreen() || autoScroll.sheetOpen() },
         )
         autoScroll = AutoScroll(this, handler) { m -> debug { m } }
         showSeconds = prefs.getBoolean(Keys.TIME_SECONDS, true)
@@ -229,16 +229,29 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
      */
     private val homePackages by lazy {
         val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
-        packageManager.queryIntentActivities(home, 0).mapNotNull { it.activityInfo?.packageName }.toSet()
+        // Settings' FallbackHome answers HOME on many ROMs: it isn't a home screen.
+        packageManager.queryIntentActivities(home, 0).mapNotNull { it.activityInfo?.packageName }.toSet() - "com.android.settings"
     }
 
     private fun isLauncher(pkg: String) = pkg in homePackages
 
-    private val ensureInstagramInFront = Runnable {
-        if (screenLocked || keyguardLocked() || state.session == null) return@Runnable
+    private var ensureTries = 0
+
+    private val ensureInstagramInFront: Runnable = object : Runnable {
+        override fun run() = ensureInstagram(this)
+    }
+
+    private fun ensureInstagram(self: Runnable) {
+        if (screenLocked || keyguardLocked() || state.session == null) return
+        // Home (or recents) pressed on purpose just now: respect it.
+        if (SystemClock.elapsedRealtime() - Gate.lastLeaveHintAt < 1_500) return
         val top = topAppPackage()
-        if (top == IgSignatures.PACKAGE || top == packageName) return@Runnable
-        if (top != null && top !in IgSignatures.LAUNCHER_COMPANIONS && !isLauncher(top)) return@Runnable
+        if (top == IgSignatures.PACKAGE) return
+        if (top == null || top == packageName) { // unknown or the pause screen still closing: look again
+            if (++ensureTries <= 3) handler.postDelayed(self, 300)
+            return
+        }
+        if (top !in IgSignatures.LAUNCHER_COMPANIONS && !isLauncher(top)) return
         debug { "Instagram wasn't under the pause screen (top=$top), bringing it forward" }
         Usage.count("detect_issue", props = mapOf("kind" to "ig_not_under_gate"))
         packageManager.getLaunchIntentForPackage(IgSignatures.PACKAGE)?.let { i ->
@@ -247,9 +260,12 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         }
     }
 
+    private var callOnTop = false
+
     private val reconcile = Runnable {
         if (screenLocked || keyguardLocked()) return@Runnable
         val top = topAppPackage()
+        trackCall(top)
         when {
             top == IgSignatures.PACKAGE -> when {
                 !igInFront -> enterInstagram()
@@ -269,7 +285,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             top == packageName -> Unit // the pause screen or ReelRein's own settings
             top == null -> Unit
             // Notification shade, control centre and the like slide over Instagram: not leaving.
-            top in IgSignatures.SYSTEM_SHEETS -> Unit
+            top in IgSignatures.SYSTEM_SHEETS -> handler.removeCallbacks(engage)
             else -> {
                 overlays.hideCover()
                 if (igInFront) {
@@ -293,6 +309,21 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     }
 
     private var lastGateOpen = 0L
+
+    /** Phone call bookkeeping for the session grace (see SessionState.leftForCall). */
+    private fun trackCall(top: String?) {
+        if (!state.leftForCall || top == null) return
+        when {
+            top in IgSignatures.CALL_APPS -> callOnTop = true
+            else -> {
+                if (callOnTop) state.lastLeftAt = now() // the grace counts from the call's end
+                callOnTop = false
+                val neutral = top == IgSignatures.PACKAGE || top == packageName || top in IgSignatures.SYSTEM_SHEETS ||
+                    top in IgSignatures.LAUNCHER_COMPANIONS || isLauncher(top)
+                if (!neutral) state.leftForCall = false // went on to another app after the call
+            }
+        }
+    }
 
     /** Back after the screen was off: continue, or a new session if away longer than the re-lock time. */
     private fun backFromLock() {
@@ -601,6 +632,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         // the home screen instead (seen after a cold start under the early screen), bring
         // Instagram forward like a tap on its icon: same place, no restart.
         handler.removeCallbacks(ensureInstagramInFront)
+        ensureTries = 0
         handler.postDelayed(ensureInstagramInFront, 450)
         lastTick = now()
         refreshHud()
@@ -879,14 +911,22 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     private val engage = Runnable {
         if (!igInFront || !onReels || waitingForNextReel || overlays.fullShowing) return@Runnable
         if (state.session == null || !speedOn() || autoScroll.running) return@Runnable
-        if (isAdOnScreen()) {
-            Usage.count("ad_skipped")
-            debug { "ad on screen: no 2x press" }
+        // Instagram itself must be in front: a press must never land on the control centre,
+        // the notification shade or a share chooser sliding over it.
+        val top = topAppPackage()
+        if (top != IgSignatures.PACKAGE) {
+            debug { "engage: $top is in front, no 2x press" }
             return@Runnable
         }
-        if (autoScroll.sheetOpen()) {
+        if (isAdOnScreen()) {
+            Usage.count("ad_skipped")
+            debug { "ad on screen ($lastAdLabel, reel ${state.session?.reels}): no 2x press" }
+            return@Runnable
+        }
+        val sheet = autoScroll.openSheetMarker()
+        if (sheet != null) {
             Usage.count("sheet_skipped")
-            debug { "sheet or menu open: no 2x press" }
+            debug { "sheet or menu open ('$sheet'): no 2x press; labels: ${shortLabels()}" }
             return@Runnable
         }
         debug { "engage ${speedMethod()} at ${holdX()},${holdY()}" }
@@ -917,6 +957,9 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         return out.joinToString(" ")
     }
 
+    private val AD_WALK_MAX = 1_500
+    private var lastAdLabel = ""
+
     private val adLabels by lazy { IgSignatures.AD_LABELS.map { it.lowercase() }.toSet() }
 
     /**
@@ -933,13 +976,18 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             val queue = ArrayDeque<AccessibilityNodeInfo>()
             queue.add(root)
             var visited = 0
-            while (queue.isNotEmpty() && visited < 800) {
+            while (queue.isNotEmpty()) {
+                if (visited >= AD_WALK_MAX) { // couldn't look everywhere: not safe to press
+                    debug { "ad check: gave up after $visited nodes, treating as an ad" }
+                    return true
+                }
                 val n = queue.removeFirst()
                 visited++
+                if (!n.isVisibleToUser) continue // the reels above/below and hidden subtrees
                 val t = (n.text ?: n.contentDescription)?.toString()?.trim()
-                if (t != null && t.length <= 16 && t.lowercase() in adLabels && n.isVisibleToUser) {
+                if (t != null && t.length <= 16 && t.lowercase() in adLabels) {
                     n.getBoundsInScreen(r)
-                    if (r.top >= 0 && r.bottom <= h && r.height() > 0) return true
+                    if (r.top >= 0 && r.bottom <= h && r.height() > 0) { lastAdLabel = "$t@${r.left},${r.top}"; return true }
                 }
                 for (i in 0 until n.childCount) n.getChild(i)?.let(queue::add)
             }

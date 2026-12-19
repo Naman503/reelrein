@@ -18,17 +18,21 @@ object SessionState {
     var session: Session? = null
     var lastLeftAt = 0L
 
-    /** Left for a phone call: the session waits longer than the re-lock time. */
+    /**
+     * Left for a phone call. While it lasts, and for a short while after it ends (lastLeftAt
+     * moves to the call's end), coming back continues the session. "Always pause" (re-lock 0)
+     * still pauses. Cleared as soon as another app takes over after the call.
+     */
     var leftForCall = false
 
     /** Back soon enough after leaving that it's still the same session. */
     fun stillSameSession(relockMs: Long): Boolean {
         if (session == null) return false
-        val grace = if (leftForCall) maxOf(relockMs, CALL_GRACE_MS) else relockMs
+        val grace = if (leftForCall && relockMs > 0) maxOf(relockMs, CALL_GRACE_MS) else relockMs
         return android.os.SystemClock.elapsedRealtime() - lastLeftAt < grace
     }
 
-    private const val CALL_GRACE_MS = 30 * 60_000L
+    private const val CALL_GRACE_MS = 2 * 60_000L
     var knownReelsId: String? = null
 
     /** Instagram's Auto scroll was set this session (Instagram forgets it between sessions). */

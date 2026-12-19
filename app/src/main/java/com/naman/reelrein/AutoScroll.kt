@@ -96,8 +96,11 @@ class AutoScroll(
         this.outcome = outcome
         // Back out until no sheet is left. Sheets slide, so "nothing showing" is checked twice
         // before believing it; a half-closed menu must never be left for the 2x press to hit.
+        // Only the More menu's own labels count here: a generic marker ("Dismiss" on a tooltip)
+        // must never keep pressing Back until Instagram itself is gone.
+        fun menuOpen() = IgSignatures.MENU_MARKERS.any { exact(it) != null }
         fun back(left: Int, clearChecks: Int) {
-            val showing = sheetOpen()
+            val showing = menuOpen()
             if (!showing && clearChecks > 0) {
                 handler.postDelayed({ back(left, clearChecks - 1) }, BACK_MS)
                 return
@@ -111,7 +114,7 @@ class AutoScroll(
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
             handler.postDelayed({ back(left - 1, 1) }, BACK_MS)
         }
-        back(if (opened > 0) 4 else 0, if (opened > 0) 1 else 0)
+        back(if (opened > 0) 3 else 0, if (opened > 0) 1 else 0)
     }
 
     /** Every Instagram window, top first: the menus are sheets in windows of their own. */
@@ -130,7 +133,10 @@ class AutoScroll(
      * findAccessibilityNodeInfosByText doesn't search.
      */
     /** Is any Instagram sheet or menu open over the reel? One pass over the tree. */
-    fun sheetOpen(): Boolean {
+    fun sheetOpen(): Boolean = openSheetMarker() != null
+
+    /** The label that shows a sheet or menu is open (null = none). */
+    fun openSheetMarker(): String? {
         val labels = IgSignatures.SHEET_MARKERS.map { it.lowercase() }.toSet()
         for (r in roots()) {
             val queue = ArrayDeque<AccessibilityNodeInfo>()
@@ -140,11 +146,12 @@ class AutoScroll(
                 val n = queue.removeFirst()
                 visited++
                 val t = (n.text ?: n.contentDescription)?.toString()?.trim()?.lowercase()
-                if (t != null && t in labels && n.isVisibleToUser) return true
+                if (!n.isVisibleToUser) continue // off-screen reels and hidden subtrees
+                if (t != null && t in labels) return t
                 for (i in 0 until n.childCount) n.getChild(i)?.let(queue::add)
             }
         }
-        return false
+        return null
     }
 
     private fun exact(label: String): AccessibilityNodeInfo? {
