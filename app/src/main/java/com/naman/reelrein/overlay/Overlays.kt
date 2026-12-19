@@ -60,6 +60,7 @@ data class HudState(
     val speedLockOn: Boolean,
     val autoScroll: Boolean,
     val mood: Int = 0,             // brain pal mood, 0 happy .. 3 fried
+    val adsSkipped: Int = 0,       // ads moved past today
 )
 
 interface HudActions {
@@ -980,7 +981,8 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
             setTextColor(if (s.warning) warn else textColor)
         }
         h.pLeftLabel?.text = if (s.timeLeft != null) "left" else "no limit"
-        h.today?.text = "Today  ${s.todayReelTime} on reels · ${plural(s.todayReels, "reel")} · ${plural(s.todayOpens, "open")}"
+        h.today?.text = "Today  ${s.todayReelTime} on reels · ${plural(s.todayReels, "reel")} · ${plural(s.todayOpens, "open")}" +
+            if (s.adsSkipped > 0) " · ${plural(s.adsSkipped, "ad")} skipped" else ""
         h.speedOff?.let { styleSegment(it, !s.speedLockOn) }
         h.speedOn?.let { styleSegment(it, s.speedLockOn) }
         h.autoScroll?.apply {

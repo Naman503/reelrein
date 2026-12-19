@@ -86,6 +86,17 @@ t_ads() {
   [ "$nh" -eq 0 ] && echo "PASS ads: no presses on reels without 2x" || { echo "FAIL ads: $nh presses on reels without 2x"; since ads | grep "no-2x reel" | cut -c1-300; }
 }
 
+# Open the pill's panel and save a screenshot (needs SHOTS=dir).
+t_panel() {
+  gate_up || in_front com.instagram || open_ig
+  for _ in $(seq 1 16); do gate_up || in_front com.instagram && break; sleep 0.5; done
+  sleep 1; gate_up && { through_gate || return; }
+  to_reels; sleep 2
+  safe_tap com.instagram 540 173; sleep 1.2
+  [ -n "${SHOTS:-}" ] && adb exec-out screencap -p > "$SHOTS/panel-$RUN.png" && echo "INFO panel: $SHOTS/panel-$RUN.png"
+  safe_tap com.instagram 540 173
+}
+
 t_session() {
   t_open; through_gate || return
   mark session; to_reels; sleep 5
@@ -106,5 +117,6 @@ case "${1:-all}" in
   session) t_session ;;
   scroll) t_scroll ;;
   ads) t_ads ;;
+  panel) t_panel ;;
   all) t_session ;;
 esac

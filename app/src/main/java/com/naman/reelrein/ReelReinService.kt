@@ -921,6 +921,11 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         if (isAdOnScreen()) {
             Usage.count("ad_skipped")
             debug { "ad on screen ($lastAdLabel, reel ${state.session?.reels}): no 2x press" }
+            if (prefs.getBoolean(Keys.SKIP_ADS, true) && adSkipIndex != currentIndex) {
+                adSkipIndex = currentIndex
+                handler.removeCallbacks(skipAd)
+                handler.postDelayed(skipAd, AD_SKIP_DELAY_MS)
+            }
             return@Runnable
         }
         val sheet = autoScroll.openSheetMarker()
@@ -958,6 +963,29 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     }
 
     private val AD_WALK_MAX = 1_500
+
+    /** Pager index where an ad was last skipped (one try per ad). */
+    private var adSkipIndex = Int.MIN_VALUE
+
+    /**
+     * Skip ads: Instagram's own "scroll forward" accessibility action on the Reels pager, the
+     * same as a screen reader's "next". Nothing on the ad is touched, so no ad link can open.
+     */
+    private val skipAd = Runnable {
+        if (!igInFront || !onReels || overlays.fullShowing || autoScroll.running || state.session == null) return@Runnable
+        if (topAppPackage() != IgSignatures.PACKAGE || autoScroll.sheetOpen() || !isAdOnScreen()) return@Runnable
+        val pager = runCatching { windows }.getOrNull().orEmpty().mapNotNull { it.root }
+            .filter { it.packageName?.toString() == IgSignatures.PACKAGE }
+            .flatMap { r -> IgSignatures.REELS_ID_HINTS.flatMap { r.findAccessibilityNodeInfosByViewId("${IgSignatures.PACKAGE}:id/$it") } }
+            .firstOrNull { it.isVisibleToUser && it.isScrollable }
+        val ok = pager?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) == true
+        debug { "skip ad: ${if (pager == null) "no pager" else if (ok) "moved on" else "pager refused"}" }
+        Usage.count("ad_auto_skip", props = mapOf("result" to if (pager == null) "no_pager" else if (ok) "ok" else "refused"))
+        if (ok) {
+            stats.addAdSkipped()
+            refreshHud()
+        }
+    }
     private var lastAdLabel = ""
 
     private val adLabels by lazy { IgSignatures.AD_LABELS.map { it.lowercase() }.toSet() }
@@ -1125,6 +1153,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
                 speed2x = if (speedOn()) speed.active else null,
                 speedLockOn = speedOn(),
                 autoScroll = prefs.getBoolean(Keys.AUTO_SCROLL, false),
+                adsSkipped = stats.adsSkippedToday(),
                 mood = brainMood(),
             ),
         )
@@ -1286,6 +1315,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         private const val SLEEP_AFTER_MS = 5_000L     // bank-safe: switch off this long after leaving
         private const val FLUSH_MS = 30_000L
         private const val SETTLE_MS = 300L            // quiet time after the last scroll before 2x
+        private const val AD_SKIP_DELAY_MS = 500L     // a beat on the ad before moving past it
         private const val RETRY_MS = 400L
         private const val KILL_DELAY_MS = 1_200L
         private const val CAP_REMIND_EVERY = 25

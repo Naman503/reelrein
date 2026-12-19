@@ -213,6 +213,10 @@ private fun HomeScreen(refreshKey: Int) {
                 "Switches on Instagram's own Auto scroll (More → Playback) at the start of every session",
             )
             PrefSwitchRow(
+                prefs, Keys.SKIP_ADS, true, R.drawable.ic_fast_forward, "Skip ads",
+                "Moves past ad reels by itself, like swiping. Nothing on the ad is tapped.",
+            )
+            PrefSwitchRow(
                 prefs, Keys.SPEED_LOCK, false, R.drawable.ic_fast_forward, "Keep reels at 2×",
                 "Holds Instagram's own 2× for you. Swipe as usual; tap the pill for 1× on one reel.",
             )

@@ -22,6 +22,7 @@ object Keys {
     const val LOCK_DIRECTION = "lock_direction" // "down" or "up": which way the slide locks 2x
     const val LAST_MINUTES = "last_minutes"     // last limit picked on the pause / time's up screen
     const val AUTO_SCROLL = "auto_scroll"       // switch on Instagram's own Auto scroll each session
+    const val SKIP_ADS = "skip_ads"             // move past ad reels automatically (no touch on the ad)
     const val REEL_CAP = "reel_cap"             // daily reel cap (0 = off): "your brain is full"
     const val RELOCK_SECONDS = "relock_seconds" // away from Instagram this long -> pause screen again
     const val BANK_SAFE = "bank_safe"           // switch accessibility off whenever Instagram is closed
@@ -146,6 +147,8 @@ class StatsStore(ctx: Context) {
     private fun openTimes(): List<Long> =
         p.getString("open_times", "")!!.split(',').mapNotNull { it.toLongOrNull() }
     fun addReels(n: Int) = addInt("reels", n)
+    fun addAdSkipped() = addInt("ads_skipped", 1)
+    fun adsSkippedToday(): Int = p.getInt(key(LocalDate.now(), "ads_skipped"), 0)
     /** Time with Instagram in front, and the part of it spent on Reels. */
     fun addTimeMs(ms: Long, reelMs: Long) {
         if (ms <= 0 && reelMs <= 0) return
