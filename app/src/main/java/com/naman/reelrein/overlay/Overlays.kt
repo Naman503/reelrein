@@ -491,6 +491,9 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
     private class HudViews(
         val root: LinearLayout,
         val pill: LinearLayout,
+        val pillBox: FrameLayout,
+        val limitBar: LimitBar,
+        val countdown: TextView,
         val config: HudConfig,
         val ring: MiniRing?,
         val reelTime: TextView?,
@@ -543,9 +546,10 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
                         setColor(Color.parseColor("#FFFBE7BF"))
                         setStroke(dp(1), Color.argb(60, 160, 112, 46))
                     }
-                    "glass" -> {
-                        setColor(Color.argb(140, 20, 20, 30))
-                        setStroke(dp(1), Color.argb(70, 255, 255, 255))
+                    "glass" -> { // frosted: see-through enough to feel light, but Instagram's own header text behind it stays out of the way
+                        orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                        colors = intArrayOf(Color.argb(228, 44, 44, 58), Color.argb(238, 18, 18, 26))
+                        setStroke(dp(1), Color.argb(80, 255, 255, 255))
                     }
                     "outline" -> {
                         setColor(Color.argb(90, 0, 0, 0))
@@ -642,6 +646,14 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
                 }
             }
         }
+        // Last minute: a countdown chip, even when "time left" isn't one of the pill items.
+        val countdown = text("", 14f * k, Color.WHITE, bold = true).apply {
+            tabular()
+            setPadding(sdp(10), sdp(5), sdp(10), sdp(5))
+            background = rounded(warn, 16)
+            visibility = View.GONE
+        }
+        pill.addView(countdown, LinearLayout.LayoutParams(-2, -2).apply { marginStart = sdp(10) })
         var speedChip: TextView? = null
         if (config.speed) {
             speedChip = text("2×", 14f * k, Color.WHITE, bold = true).apply { setPadding(sdp(10), sdp(5), sdp(10), sdp(5)) }
@@ -651,7 +663,23 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
         if (groups == 0) { // nothing chosen: keep a small handle so the panel is still reachable
             pillIcon(R.drawable.ic_movie, textColor, 18)
         }
-        root.addView(pill, LinearLayout.LayoutParams(-2, -2))
+        // Pill + a thin limit bar along its bottom edge (shown only with a time limit).
+        val pillBox = FrameLayout(ctx).apply { clipChildren = false; clipToPadding = false }
+        pillBox.addView(pill, FrameLayout.LayoutParams(-2, -2))
+        val limitBar = LimitBar(ctx, accent, accent2, warn).apply {
+            elevation = pill.elevation + 1
+            visibility = View.GONE
+        }
+        pillBox.addView(limitBar, FrameLayout.LayoutParams(0, dp(3), Gravity.BOTTOM or Gravity.START).apply {
+            leftMargin = sdp(22); bottomMargin = dp(2)
+        })
+        // The bar follows the pill's width (it changes as numbers grow).
+        pill.addOnLayoutChangeListener { _, l, _, r, _, _, _, _, _ ->
+            val w = (r - l - 2 * sdp(22)).coerceAtLeast(0)
+            val blp = limitBar.layoutParams
+            if (blp.width != w) { blp.width = w; limitBar.layoutParams = blp }
+        }
+        root.addView(pillBox, LinearLayout.LayoutParams(-2, -2))
 
         // --- the panel (tap the pill) ---
         val panel = LinearLayout(ctx).apply {
@@ -786,10 +814,12 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
         }
 
         val dim = Runnable {
-            if (panel.visibility != View.VISIBLE) pill.animate().alpha(config.idleAlpha).setDuration(realTime(400)).start()
+            // Idle: fade the contents only. The pill's own background stays, so Instagram's
+            // header never shows through and clashes with the numbers.
+            if (panel.visibility != View.VISIBLE) fadeContents(pill, limitBar, config.idleAlpha, realTime(400))
         }
         val views = HudViews(
-            root, pill, config, ring, reelTime, todayTime, timeLeft, reels, todayReels, speedChip, brain, brainCount, panelBrain, moodTitle, moodSub,
+            root, pill, pillBox, limitBar, countdown, config, ring, reelTime, todayTime, timeLeft, reels, todayReels, speedChip, brain, brainCount, panelBrain, moodTitle, moodSub,
             panel, pReelTime, pReels, pLeft, pLeftLabel, today, speedOff, speedOn, autoScroll, dim,
         )
         autoScroll?.setOnClickListener {
@@ -811,7 +841,7 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
                     startX = lp.x; startY = lp.y
                     dragging = false
                     wake(views)
-                    v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(80).start()
+                    pillBox.animate().scaleX(0.96f).scaleY(0.96f).setDuration(80).start()
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = ev.rawX - downX
@@ -824,9 +854,16 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    v.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                    pillBox.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
                     if (ev.actionMasked == MotionEvent.ACTION_UP) {
                         if (dragging) {
+                            // Keep it on screen, and snap to the middle when it's close.
+                            val dm = ctx.resources.displayMetrics
+                            val maxX = ((dm.widthPixels - root.width) / 2).coerceAtLeast(0)
+                            lp.x = if (abs(lp.x) < dp(28)) 0 else lp.x.coerceIn(-maxX, maxX)
+                            lp.y = lp.y.coerceIn(0, (dm.heightPixels - pill.height - dp(80)).coerceAtLeast(0))
+                            runCatching { wm.updateViewLayout(root, lp) }
+                            haptic(v, HapticFeedbackConstants.CLOCK_TICK)
                             actions.onMoved(lp.x, lp.y)
                         } else {
                             haptic(v, HapticFeedbackConstants.VIRTUAL_KEY)
@@ -880,7 +917,7 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
         h.brain?.mood = s.mood
         h.panelBrain.mood = s.mood
         h.moodTitle.text = listOf("Happy brain", "A bit tired", "Getting worried", "Brain is fried")[s.mood.coerceIn(0, 3)]
-        h.moodSub.text = "${s.todayReels} reels today · ${s.todayReelTime} on Reels"
+        h.moodSub.text = "${plural(s.todayReels, "reel")} today · ${s.todayReelTime} on Reels"
         h.brainCount?.text = s.todayReels.toString()
         h.reelTime?.apply {
             text = s.reelTime
@@ -931,7 +968,7 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
             setTextColor(if (s.warning) warn else textColor)
         }
         h.pLeftLabel?.text = if (s.timeLeft != null) "left" else "no limit"
-        h.today?.text = "Today  ${s.todayReelTime} on reels · ${s.todayReels} reels · ${s.todayOpens} opens"
+        h.today?.text = "Today  ${s.todayReelTime} on reels · ${plural(s.todayReels, "reel")} · ${plural(s.todayOpens, "open")}"
         h.speedOff?.let { styleSegment(it, !s.speedLockOn) }
         h.speedOn?.let { styleSegment(it, s.speedLockOn) }
         h.autoScroll?.apply {
@@ -946,9 +983,44 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
             setCompoundDrawablesRelative(sized(R.drawable.ic_play_arrow, textColor, 18), null, null, null)
         }
 
+        // Limit bar and last-minute countdown.
+        h.limitBar.visibility = if (s.usedFraction != null && h.ring == null) View.VISIBLE else View.GONE
+        h.limitBar.fraction = s.usedFraction ?: 0f
+        h.limitBar.warning = s.warning
+        val showCountdown = s.warning && s.timeLeft != null && h.timeLeft == null
+        if (showCountdown) h.countdown.text = s.timeLeft
+        if (showCountdown != (h.countdown.visibility == View.VISIBLE)) {
+            h.countdown.visibility = if (showCountdown) View.VISIBLE else View.GONE
+        }
+
+        // A new reel: a small bounce on the counter so you notice it ticking up.
+        if (h.lastReels >= 0 && s.sessionReels > h.lastReels) {
+            (h.reels ?: h.brainCount)?.let { bounce(it) }
+            h.brain?.let { b ->
+                b.animate().cancel()
+                b.rotation = 0f
+                b.animate().rotation(-10f).setDuration(90).withEndAction {
+                    b.animate().rotation(0f).setDuration(260).setInterpolator(android.view.animation.OvershootInterpolator(3f)).start()
+                }.start()
+            }
+        }
         if (s.sessionReels != h.lastReels || s.warning) wake(h)
         h.lastReels = s.sessionReels
     }
+
+    private fun fadeContents(pill: LinearLayout, bar: View, alpha: Float, ms: Long) {
+        for (i in 0 until pill.childCount) pill.getChildAt(i).animate().alpha(alpha).setDuration(ms).start()
+        bar.animate().alpha(alpha).setDuration(ms).start()
+    }
+
+    private fun bounce(v: View) {
+        v.animate().cancel()
+        v.scaleX = 1.3f
+        v.scaleY = 1.3f
+        v.animate().scaleX(1f).scaleY(1f).setDuration(320).setInterpolator(android.view.animation.OvershootInterpolator(2.5f)).start()
+    }
+
+    private fun plural(n: Int, word: String) = if (n == 1) "1 $word" else "$n ${word}s"
 
     fun hideHud() {
         hud?.let {
@@ -966,7 +1038,7 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
 
     private fun wake(h: HudViews) {
         h.root.removeCallbacks(h.dim)
-        h.pill.animate().alpha(1f).setDuration(150).start()
+        fadeContents(h.pill, h.limitBar, 1f, 150)
         if (h.config.idleAlpha < 1f) h.root.postDelayed(h.dim, 4_000)
     }
 

@@ -197,3 +197,37 @@ class MiniRing(ctx: Context, private val accent: Int, private val warn: Int) : V
 
 fun semibold(): Typeface =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) Typeface.create(Typeface.DEFAULT, 600, false) else Typeface.DEFAULT_BOLD
+
+/** Thin line along the bottom of the pill: how much of the time limit is used. */
+class LimitBar(ctx: Context, private val accent: Int, private val accent2: Int, private val warn: Int) : View(ctx) {
+    private val d = resources.displayMetrics.density
+    private val rect = RectF()
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(38, 255, 255, 255) }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var shaderW = -1
+
+    /** Fraction of the limit used, 0..1. */
+    var fraction = 0f
+        set(v) {
+            val c = v.coerceIn(0f, 1f)
+            if (c != field) { field = c; invalidate() }
+        }
+    var warning = false
+        set(v) {
+            if (v != field) { field = v; shaderW = -1; invalidate() }
+        }
+
+    override fun onDraw(c: Canvas) {
+        val r = height / 2f
+        rect.set(0f, 0f, width.toFloat(), height.toFloat())
+        c.drawRoundRect(rect, r, r, track)
+        if (shaderW != width) {
+            shaderW = width
+            fill.shader = if (warning) null else android.graphics.LinearGradient(0f, 0f, width.toFloat(), 0f, accent, accent2, android.graphics.Shader.TileMode.CLAMP)
+            fill.color = warn
+        }
+        val w = (width * fraction).coerceAtLeast(if (fraction > 0f) height.toFloat() else 0f)
+        rect.set(0f, 0f, w, height.toFloat())
+        c.drawRoundRect(rect, r, r, fill)
+    }
+}
