@@ -983,6 +983,8 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         Usage.count("ad_auto_skip", props = mapOf("result" to if (pager == null) "no_pager" else if (ok) "ok" else "refused"))
         if (ok) {
             stats.addAdSkipped()
+            // An ad gone in half a second wasn't a reel watched: take it back off the counts.
+            state.session?.let { s -> if (s.reels > 0) { s.reels--; stats.addReels(-1) } }
             refreshHud()
         }
     }

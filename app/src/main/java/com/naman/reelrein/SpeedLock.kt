@@ -156,9 +156,11 @@ class SpeedLock(
 
         fun slideAndRelease(s: GestureDescription.StrokeDescription) {
             pressStroke = null
+            log("hint after ${SystemClock.uptimeMillis() - startedAt} ms")
             val from = y + (step % 2)
             val move = s.continueStroke(Path().apply { moveTo(x, from); lineTo(x, from + dy) }, 0, LOCK_SLIDE_MS, false)
             dispatch(move, gen, onCompleted = {
+                log("slide done after ${SystemClock.uptimeMillis() - startedAt} ms")
                 if (wantLocked) confirm(SystemClock.uptimeMillis() + CONFIRM_WAIT_MS) else finish(false, Result.UNLOCKED)
             }, onCancelled = { finish(null, Result.TOUCHED) })
         }
@@ -185,7 +187,9 @@ class SpeedLock(
             }, onCancelled = { finish(null, Result.TOUCHED) }) // a real touch took over
         }
 
-        pressStep(GestureDescription.StrokeDescription(nextSegment(), 0, LOCK_FIRST_STEP_MS, true))
+        // The first look goes right when Android's long press fires (400 ms here; it's a user setting).
+        val firstStep = android.view.ViewConfiguration.getLongPressTimeout().toLong().coerceIn(LOCK_FIRST_STEP_MS, 700L)
+        pressStep(GestureDescription.StrokeDescription(nextSegment(), 0, firstStep, true))
 
         // Watchdog: if Android ever drops a gesture callback, don't stay "busy" on this reel.
         handler.postDelayed({
@@ -264,9 +268,9 @@ class SpeedLock(
     private companion object {
         const val HOLD_SEGMENT_MS = 8_000L
         const val LOCK_FIRST_STEP_MS = 350L // Instagram's long press can't fire sooner than this
-        const val LOCK_STEP_MS = 90L        // then check for the hint every ~0.1 s
+        const val LOCK_STEP_MS = 50L        // then check for the hint every 50 ms
         const val LOCK_MAX_WAIT_MS = 1_100L
-        const val LOCK_SLIDE_MS = 220L
+        const val LOCK_SLIDE_MS = 170L
         const val CONFIRM_WAIT_MS = 1_500L
         const val LOCK_TIMEOUT_MS = 4_000L
         const val CONFIRM_POLL_MS = 120L
