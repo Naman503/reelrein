@@ -388,12 +388,24 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
     private fun swapStage(stage: FrameLayout, next: View, animate: Boolean = true) {
         val old = if (stage.childCount > 0) stage.getChildAt(0) else null
         next.alpha = if (animate && old != null) 0f else 1f
+        // The new stage takes every touch at once, and the old one (still fading out) takes
+        // none: "Open Instagram" sits where "I don't want to open Instagram" was, so a quick
+        // second tap must never reach the old button.
+        next.isClickable = true
+        old?.let { disableTree(it) }
         stage.addView(next, FrameLayout.LayoutParams(-1, -1))
         if (old != null) {
             old.animate().alpha(0f).setDuration(realTime(110)).withEndAction { stage.removeView(old) }.start()
             next.animate().alpha(1f).setStartDelay(realTime(50)).setDuration(realTime(170)).start()
         }
         haptic(stage, HapticFeedbackConstants.CONFIRM)
+    }
+
+    private fun disableTree(v: View) {
+        v.isEnabled = false
+        v.isClickable = false
+        v.setOnTouchListener { _, _ -> true }
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) disableTree(v.getChildAt(i))
     }
 
     private fun column() = LinearLayout(ctx).apply {

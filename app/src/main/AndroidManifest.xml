@@ -27,6 +27,11 @@
     <!-- To show Instagram's own icon on the pause screen. -->
     <queries>
         <package android:name="com.instagram.android" />
+        <!-- To tell the home screen apart from other apps (bring Instagram back after "Open"). -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
     </queries>
 
     <application

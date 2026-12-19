@@ -34,6 +34,12 @@ object SessionState {
     /** Instagram's Auto scroll was set this session (Instagram forgets it between sessions). */
     var autoScrollDone = false
 
+    /** Auto scroll attempts this session (a failed one gets one more go on a later reel). */
+    var autoScrollTries = 0
+
+    /** Session reel count when auto scroll last failed: the retry waits for a new reel. */
+    var autoScrollFailedAtReel = -1
+
     /** The pill was hidden from its panel; it comes back next session. */
     var hudHidden = false
     val counter = ReelCounter()

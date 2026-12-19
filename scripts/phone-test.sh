@@ -31,9 +31,10 @@ through_gate() {
   for _ in $(seq 1 30); do lavender 540 1915 && ! dialcap 330 1125 && break; sleep 0.5; done
   safe_tap GateActivity 540 2074 || return 1
   for _ in $(seq 1 10); do dialcap 330 1125 && break; sleep 0.3; done
-  dialcap 330 1125 || { echo "FAIL gate: dial stage not shown"; return 1; }
+  dialcap 330 1125 || { echo "FAIL gate: dial stage not shown"; [ -n "${SHOTS:-}" ] && adb exec-out screencap -p > "$SHOTS/fail-$RUN.png"; return 1; }
+  sleep 0.4
   safe_tap GateActivity 540 1893; sleep 1.5
-  in_front "com.instagram" || { echo "FAIL gate: Instagram not in front after Open"; return 1; }
+  in_front "com.instagram" || { echo "FAIL gate: Instagram not in front after Open"; adb shell run-as $PKG cat files/debug.log | tail -5; return 1; }
 }
 
 # Reels tab, only when Instagram is in front.
@@ -57,11 +58,40 @@ t_shade() {
   check_not shade "new open"
 }
 
+# Swipe through a few reels (only while Instagram is in front) and check each one gets 2x.
+t_scroll() {
+  mark scroll
+  for _ in 1 2 3 4; do
+    in_front com.instagram || { echo "FAIL scroll: Instagram not in front"; return; }
+    adb shell input swipe 540 1700 540 500 180; sleep 4
+  done
+  sleep 2
+  n=$(since scroll | grep -c "lock on: LOCKED"); e=$(since scroll | grep -c "engage LOCK")
+  nh=$(since scroll | grep -c "lock on: NO_HINT")
+  [ "$n" -ge 3 ] && echo "PASS scroll: $n/4 reels locked at 2x ($e presses, $nh no-2x)" || echo "FAIL scroll: only $n/4 locked ($e presses, $nh no-2x)"
+  since scroll | grep -o "LOCKED after [0-9]* ms" | awk '{s+=$3; c++} END {if (c) printf "INFO scroll: average lock %d ms\n", s/c}'
+}
+
+# Swipe through many reels: ads must be skipped (never pressed), real reels locked at 2x.
+t_ads() {
+  gate_up || in_front com.instagram || open_ig
+  for _ in $(seq 1 16); do gate_up || in_front com.instagram && break; sleep 0.5; done
+  sleep 1
+  gate_up && { through_gate || return; }
+  in_front com.instagram || { echo "FAIL ads: Instagram never came to the front"; return; }
+  to_reels; mark ads
+  for _ in $(seq 1 "${N:-12}"); do in_front com.instagram || break; adb shell input swipe 540 1700 540 500 180; sleep 4; done
+  since ads | grep -oE "ad on screen|lock on: [A-Z_]+" | sort | uniq -c
+  nh=$(since ads | grep -c "lock on: NO_HINT")
+  [ "$nh" -eq 0 ] && echo "PASS ads: no presses on reels without 2x" || { echo "FAIL ads: $nh presses on reels without 2x"; since ads | grep "no-2x reel" | cut -c1-300; }
+}
+
 t_session() {
   t_open; through_gate || return
   mark session; to_reels; sleep 5
   check open "onReels=true"
   check session "lock on:"
+  t_scroll
   [ -n "${SHOTS:-}" ] && adb exec-out screencap -p > "$SHOTS/pill-$RUN.png"
   t_shade
 }
@@ -74,5 +104,7 @@ case "${1:-all}" in
   open) t_open ;;
   shade) t_shade ;;
   session) t_session ;;
+  scroll) t_scroll ;;
+  ads) t_ads ;;
   all) t_session ;;
 esac

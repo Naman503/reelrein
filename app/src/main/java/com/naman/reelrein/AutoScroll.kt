@@ -94,17 +94,24 @@ class AutoScroll(
     private fun finish(opened: Int, result: Boolean?, why: String, done: (Boolean?) -> Unit, outcome: String) {
         log("auto scroll: $why")
         this.outcome = outcome
-        fun back(left: Int) {
-            val menuShowing = IgSignatures.MENU_MARKERS.any { exact(it) != null }
-            if (left <= 0 || !menuShowing) {
+        // Back out until no sheet is left. Sheets slide, so "nothing showing" is checked twice
+        // before believing it; a half-closed menu must never be left for the 2x press to hit.
+        fun back(left: Int, clearChecks: Int) {
+            val showing = sheetOpen()
+            if (!showing && clearChecks > 0) {
+                handler.postDelayed({ back(left, clearChecks - 1) }, BACK_MS)
+                return
+            }
+            if (left <= 0 || !showing) {
+                if (showing) log("auto scroll: a sheet is still open after backing out")
                 running = false
                 done(result)
                 return
             }
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-            handler.postDelayed({ back(left - 1) }, BACK_MS)
+            handler.postDelayed({ back(left - 1, 1) }, BACK_MS)
         }
-        back(if (opened > 0) 3 else 0)
+        back(if (opened > 0) 4 else 0, if (opened > 0) 1 else 0)
     }
 
     /** Every Instagram window, top first: the menus are sheets in windows of their own. */
@@ -122,6 +129,24 @@ class AutoScroll(
      * tree itself: Instagram's menus are drawn by its own UI framework, which Android's
      * findAccessibilityNodeInfosByText doesn't search.
      */
+    /** Is any Instagram sheet or menu open over the reel? One pass over the tree. */
+    fun sheetOpen(): Boolean {
+        val labels = IgSignatures.SHEET_MARKERS.map { it.lowercase() }.toSet()
+        for (r in roots()) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(r)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < MAX_NODES) {
+                val n = queue.removeFirst()
+                visited++
+                val t = (n.text ?: n.contentDescription)?.toString()?.trim()?.lowercase()
+                if (t != null && t in labels && n.isVisibleToUser) return true
+                for (i in 0 until n.childCount) n.getChild(i)?.let(queue::add)
+            }
+        }
+        return false
+    }
+
     private fun exact(label: String): AccessibilityNodeInfo? {
         for (r in roots()) {
             val queue = ArrayDeque<AccessibilityNodeInfo>()

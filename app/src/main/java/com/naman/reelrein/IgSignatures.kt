@@ -62,6 +62,13 @@ object IgSignatures {
     /** Labels that only show while the reel's More menu (or its Playback page) is open. */
     val MENU_MARKERS = listOf(MENU_PLAYBACK, MENU_AUTO_SCROLL, "Remix and sequence", "About this reel", "Closed Captions")
 
+    /**
+     * Any Instagram sheet, menu or dialog over the reel: its drag handle ("Dismiss"), the More
+     * menu, the report flow. ReelRein never presses while one is open: a held press would land
+     * on a menu item instead of the video.
+     */
+    val SHEET_MARKERS = MENU_MARKERS + listOf("Dismiss", "Report", "Not interested", "Interested", "Why you're seeing this post", "Copy link")
+
     /** Exact labels and call-to-action buttons on ad reels. ReelRein never presses on these. */
     val AD_LABELS = listOf(
         "Ad", "Sponsored",

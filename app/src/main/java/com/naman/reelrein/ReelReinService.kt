@@ -99,6 +99,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             log = { m -> debug { m } },
             lockConfirmed = { now() - lockToastAt < 2_500 || visibleText(IgSignatures.TOAST_LOCKED, anyApp = true) },
             onResult = ::onLockResult,
+            shouldStop = { isAdOnScreen() || autoScroll.sheetOpen() },
         )
         autoScroll = AutoScroll(this, handler) { m -> debug { m } }
         showSeconds = prefs.getBoolean(Keys.TIME_SECONDS, true)
@@ -226,6 +227,26 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
      * (not from the stream of window events, which on vivo includes volume popups, control
      * centre, Discover and fingerprint screens in odd orders).
      */
+    private val homePackages by lazy {
+        val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+        packageManager.queryIntentActivities(home, 0).mapNotNull { it.activityInfo?.packageName }.toSet()
+    }
+
+    private fun isLauncher(pkg: String) = pkg in homePackages
+
+    private val ensureInstagramInFront = Runnable {
+        if (screenLocked || keyguardLocked() || state.session == null) return@Runnable
+        val top = topAppPackage()
+        if (top == IgSignatures.PACKAGE || top == packageName) return@Runnable
+        if (top != null && top !in IgSignatures.LAUNCHER_COMPANIONS && !isLauncher(top)) return@Runnable
+        debug { "Instagram wasn't under the pause screen (top=$top), bringing it forward" }
+        Usage.count("detect_issue", props = mapOf("kind" to "ig_not_under_gate"))
+        packageManager.getLaunchIntentForPackage(IgSignatures.PACKAGE)?.let { i ->
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            runCatching { startActivity(i) }.onFailure { Usage.nonFatal("ig_refront", it) }
+        }
+    }
+
     private val reconcile = Runnable {
         if (screenLocked || keyguardLocked()) return@Runnable
         val top = topAppPackage()
@@ -340,6 +361,8 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         state.session?.let { reportSessionEnd(it, "left") } // away longer than the re-pause time
         state.session = null
         state.autoScrollDone = false
+        state.autoScrollTries = 0
+        state.autoScrollFailedAtReel = -1
         state.hudHidden = false
         counter.reset()
         stats.addOpen()
@@ -574,6 +597,11 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     /** "Open Instagram for N min" / Continue: our screen closes and Instagram resumes underneath. */
     private fun backToInstagram() {
         overlays.hideFull()
+        // Instagram should simply be there under the pause screen. If Android brought back
+        // the home screen instead (seen after a cold start under the early screen), bring
+        // Instagram forward like a tap on its icon: same place, no restart.
+        handler.removeCallbacks(ensureInstagramInFront)
+        handler.postDelayed(ensureInstagramInFront, 450)
         lastTick = now()
         refreshHud()
         scheduleSurfaceCheck(500)
@@ -687,6 +715,12 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         if (r == SpeedLock.Result.UNCONFIRMED && attempts < 1) {
             attempts++
             scheduleEngage(RETRY_MS)
+        }
+        // This reel has no 2x (photo, unlabelled ad, live): don't keep holding it, wait for the next one.
+        if (r == SpeedLock.Result.NO_HINT || r == SpeedLock.Result.SKIPPED) {
+            waitingForNextReel = true
+            handler.removeCallbacks(engage)
+            debug { "no-2x reel, labels: " + shortLabels() }
         }
     }
 
@@ -850,6 +884,11 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             debug { "ad on screen: no 2x press" }
             return@Runnable
         }
+        if (autoScroll.sheetOpen()) {
+            Usage.count("sheet_skipped")
+            debug { "sheet or menu open: no 2x press" }
+            return@Runnable
+        }
         debug { "engage ${speedMethod()} at ${holdX()},${holdY()}" }
         speed.engage(speedMethod(), holdX(), holdY(), slideDy())
     }
@@ -859,17 +898,53 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
      * Instagram's exact ad labels ("Ad", "Sponsored") or call-to-action buttons ("Install now",
      * "Learn more"...) on the current screen; the reels above and below sit off-screen.
      */
+    /** Debug: short on-screen texts/descriptions in Instagram's windows (to learn ad markers). */
+    private fun shortLabels(): String {
+        val out = mutableListOf<String>()
+        val r = Rect()
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 40 || out.size > 40) return
+            val t = (n.text ?: n.contentDescription)?.toString()?.trim()
+            if (!t.isNullOrEmpty() && t.length <= 24 && n.isVisibleToUser) {
+                n.getBoundsInScreen(r)
+                out += "'$t'@${r.left},${r.top}" + (if (n.text == null) "(d)" else "")
+            }
+            for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+        }
+        runCatching { windows }.getOrNull().orEmpty().mapNotNull { it.root }
+            .filter { it.packageName?.toString() == IgSignatures.PACKAGE }
+            .forEach { walk(it, 0) }
+        return out.joinToString(" ")
+    }
+
+    private val adLabels by lazy { IgSignatures.AD_LABELS.map { it.lowercase() }.toSet() }
+
+    /**
+     * Walks Instagram's windows for an exact ad label on screen. A tree walk, not
+     * findAccessibilityNodeInfosByText: that search doesn't return Instagram's "Ad" label.
+     */
     private fun isAdOnScreen(): Boolean {
-        val root = rootInActiveWindow ?: return false
+        val roots = runCatching { windows }.getOrNull().orEmpty().mapNotNull { it.root }
+            .filter { it.packageName?.toString() == IgSignatures.PACKAGE }
+            .ifEmpty { listOfNotNull(rootInActiveWindow) }
         val h = screenHeight()
         val r = Rect()
-        return IgSignatures.AD_LABELS.any { label ->
-            root.findAccessibilityNodeInfosByText(label).any { n ->
-                n.getBoundsInScreen(r)
-                val onScreen = r.top >= 0 && r.bottom <= h && r.height() > 0
-                onScreen && (n.text?.toString()?.trim().equals(label, true) || n.contentDescription?.toString()?.trim().equals(label, true))
+        for (root in roots) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 800) {
+                val n = queue.removeFirst()
+                visited++
+                val t = (n.text ?: n.contentDescription)?.toString()?.trim()
+                if (t != null && t.length <= 16 && t.lowercase() in adLabels && n.isVisibleToUser) {
+                    n.getBoundsInScreen(r)
+                    if (r.top >= 0 && r.bottom <= h && r.height() > 0) return true
+                }
+                for (i in 0 until n.childCount) n.getChild(i)?.let(queue::add)
             }
         }
+        return false
     }
 
     /**
@@ -1015,6 +1090,9 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     private fun maybeSetAutoScroll(): Boolean {
         if (!prefs.getBoolean(Keys.AUTO_SCROLL, false) || state.autoScrollDone || autoScroll.running) return false
         if (state.session == null || overlays.fullShowing || isAdOnScreen()) return false
+        // A retry only on a later reel than the one where it failed (menus closing make scroll
+        // events of their own, which must not set off another round of menus).
+        if (state.autoScrollTries > 0 && (state.session?.reels ?: 0) <= state.autoScrollFailedAtReel) return false
         runAutoScroll(true)
         return true
     }
@@ -1025,7 +1103,11 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         speed.forget()
         autoScroll.apply(want) { result ->
             Usage.count("auto_scroll_result", props = mapOf("want" to if (want) "on" else "off", "result" to autoScroll.outcome))
-            state.autoScrollDone = true // one try per session, even if it failed
+            // Done once it worked; a failure (menu not where expected, user swiped away mid-way)
+            // gets one more try on a later reel, never more, so menus don't keep popping open.
+            state.autoScrollTries++
+            state.autoScrollDone = result != null || state.autoScrollTries >= 2
+            if (result == null) state.autoScrollFailedAtReel = state.session?.reels ?: 0
             refreshHud()
             scheduleEngage(SETTLE_MS) // 2x after the menus are closed
         }

@@ -39,12 +39,14 @@ class SpeedLock(
     private val lockConfirmed: () -> Boolean = { true },
     /** How each LOCK attempt ended, so the service can retry an unconfirmed one. */
     private val onResult: (Result) -> Unit = {},
+    /** Checked while waiting for the hint: an ad label or a sheet showed up, let go now. */
+    private val shouldStop: () -> Boolean = { false },
 ) {
     enum class Method { LOCK, HOLD }
 
     enum class Hint { CAN_LOCK, LOCKED, NONE }
 
-    enum class Result { LOCKED, UNLOCKED, ALREADY, NO_HINT, MOVED, TOUCHED, UNCONFIRMED, TIMEOUT }
+    enum class Result { LOCKED, UNLOCKED, ALREADY, NO_HINT, SKIPPED, MOVED, TOUCHED, UNCONFIRMED, TIMEOUT }
 
     /** 2x is believed to be on for the current reel. */
     var active = false
@@ -171,7 +173,9 @@ class SpeedLock(
                     else -> when (readHint()) {
                         Hint.CAN_LOCK -> if (wantLocked) slideAndRelease(s) else letGo(s, false)
                         Hint.LOCKED -> if (wantLocked) letGo(s, true) else slideAndRelease(s)
-                        Hint.NONE -> if (waited < LOCK_MAX_WAIT_MS) {
+                        Hint.NONE -> if (shouldStop()) {
+                            bail(Result.SKIPPED) // an ad label or a sheet appeared: let go at once
+                        } else if (waited < LOCK_MAX_WAIT_MS) {
                             pressStep(s.continueStroke(nextSegment(), 0, LOCK_STEP_MS, true))
                         } else {
                             bail(Result.NO_HINT) // no 2x on this reel (photo, ad, live...)
