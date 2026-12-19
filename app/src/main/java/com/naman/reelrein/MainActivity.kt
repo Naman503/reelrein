@@ -565,6 +565,19 @@ private fun BankSafeSection(on: Boolean, ready: Boolean, onToggle: (Boolean) -> 
             },
         )
     }
+    if (on && ready && !Settings.canDrawOverlays(ctx)) {
+        Column(Modifier.padding(start = 74.dp, end = 20.dp, bottom = 8.dp)) {
+            CheckLine(false, "Display over other apps, so the pause screen appears the instant Instagram opens") {
+                OutlinedButton(
+                    onClick = {
+                        Usage.ui("overlay_grant")
+                        ctx.startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${ctx.packageName}")))
+                    },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) { Text("Allow") }
+            }
+        }
+    }
     if (!ready) {
         Column(Modifier.padding(start = 74.dp, end = 20.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Needs two one-time permissions:", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -107,7 +107,11 @@ class LaunchWatcher : Service() {
             }
         }
         if (instagramOpened && !A11yToggle.isEnabled(this)) {
+            // Pause screen first (Instagram pauses behind it), then wake ReelRein to fill it in.
+            val early = ReelReinService.pauseNeeded(this) && android.provider.Settings.canDrawOverlays(this)
+            if (early) com.naman.reelrein.overlay.Gate.showSplash(this)
             val ok = A11yToggle.enable(this)
+            ReelReinService.debugLog(this, "bank-safe: Instagram opened, waking ReelRein (early screen=$early)")
             com.naman.reelrein.telemetry.Usage.count("bank_safe_wake", props = mapOf("ok" to ok.toString()))
         }
     }
@@ -141,7 +145,7 @@ class LaunchWatcher : Service() {
     companion object {
         private const val CHANNEL = "bank_safe"
         private const val NOTIFICATION_ID = 7
-        private const val POLL_MS = 300L
+        private const val POLL_MS = 200L
 
         /** The watcher is running in this process right now (it dies with the process). */
         @Volatile var alive = false

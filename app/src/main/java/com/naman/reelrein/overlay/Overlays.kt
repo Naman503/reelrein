@@ -390,8 +390,8 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
         next.alpha = if (animate && old != null) 0f else 1f
         stage.addView(next, FrameLayout.LayoutParams(-1, -1))
         if (old != null) {
-            old.animate().alpha(0f).setDuration(realTime(180)).withEndAction { stage.removeView(old) }.start()
-            next.animate().alpha(1f).setStartDelay(realTime(120)).setDuration(realTime(260)).start()
+            old.animate().alpha(0f).setDuration(realTime(110)).withEndAction { stage.removeView(old) }.start()
+            next.animate().alpha(1f).setStartDelay(realTime(50)).setDuration(realTime(170)).start()
         }
         haptic(stage, HapticFeedbackConstants.CONFIRM)
     }
@@ -471,10 +471,11 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
         fullAnimators.clear()
         fullView = root
         content.alpha = 0f
-        content.translationY = dp(14).toFloat()
-        content.animate().alpha(1f).translationY(0f).setStartDelay(realTime(60)).setDuration(realTime(320))
+        content.translationY = dp(8).toFloat()
+        content.animate().alpha(1f).translationY(0f).setStartDelay(0).setDuration(realTime(160))
             .setInterpolator(DecelerateInterpolator()).start()
         Gate.pendingRoot = root
+        Gate.splashTaken()
         val open = Gate.current?.get()
         if (open != null) {
             open.show(root) // already up: swap the screen in place

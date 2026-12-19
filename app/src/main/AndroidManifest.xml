@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- "Close Instagram" ends Instagram's background process too, so it's really closed. -->
+    <!-- Bank-safe mode: lets the watcher put the pause screen up the instant Instagram opens. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
 
     <!-- To show Instagram's own icon on the pause screen. -->

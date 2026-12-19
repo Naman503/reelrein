@@ -113,8 +113,13 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             addAction(android.content.Intent.ACTION_DREAMING_STARTED)
             addAction(android.content.Intent.ACTION_DREAMING_STOPPED)
         })
-        // Bank-safe mode switches us on because Instagram just opened: cover it this instant,
-        // then catch up.
+        // Bank-safe mode switches us on because Instagram just opened. The watcher already put
+        // the (empty) pause screen up; fill it in now. Otherwise cover Instagram this instant.
+        if (Gate.splash && !keyguardLocked()) {
+            debug { "awake: taking over the early screen" }
+            enterInstagram()
+            return
+        }
         if (!keyguardLocked() && topAppPackage() == IgSignatures.PACKAGE && pauseNeededOnEnter()) overlays.showCover()
         scheduleReconcile(0)
     }
@@ -172,6 +177,9 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(screenReceiver) }
+        Gate.onBack = null
+        Gate.onLeave = null
+        Gate.onResumed = null
         getSharedPreferences("runtime", MODE_PRIVATE).edit().putBoolean(RT_ALIVE, false).apply()
         Usage.count("a11y_disconnected", props = mapOf("reason" to if (sleepingOnPurpose) "bank_safe_sleep" else "stopped"))
         if (connected) {
@@ -275,8 +283,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     }
 
     /** Will opening Instagram right now show the pause screen? */
-    private fun pauseNeededOnEnter(): Boolean =
-        prefs.getBoolean(Keys.INTERCEPT, true) && !(state.session != null && now() - state.lastLeftAt < relockMs())
+    private fun pauseNeededOnEnter(): Boolean = pauseNeeded(this)
 
     /** The package of the app window that's really in front (null if unknown). */
     private fun topAppPackage(): String? {
@@ -304,6 +311,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             Usage.count("session_resumed")
             debug { "enter Instagram: same session" }
             overlays.hideCover()
+            if (Gate.splash) Gate.close() // the watcher's early screen isn't needed
             overlays.ensureCancelPad()
             scheduleSurfaceCheck(500)
             refreshHud()
@@ -1098,6 +1106,14 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     companion object {
         private var instanceRef = WeakReference<ReelReinService>(null)
 
+        /** Will opening Instagram right now show the pause screen? (Shared with the watcher.) */
+        fun pauseNeeded(ctx: android.content.Context): Boolean {
+            val p = Keys.prefs(ctx)
+            if (!p.getBoolean(Keys.INTERCEPT, true)) return false
+            val relock = p.getInt(Keys.RELOCK_SECONDS, DEFAULT_RELOCK_S) * 1_000L
+            return !(SessionState.session != null && SystemClock.elapsedRealtime() - SessionState.lastLeftAt < relock)
+        }
+
         /** Debug-log line from outside the service (the watcher, the watchdog). */
         fun debugLog(ctx: android.content.Context, msg: String) {
             if (!Keys.prefs(ctx).getBoolean(Keys.DEBUG_LOG, false)) return
@@ -1127,7 +1143,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         private const val RETRY_MS = 400L
         private const val KILL_DELAY_MS = 1_200L
         private const val CAP_REMIND_EVERY = 25
-        private const val COVER_SETTLE_MS = 450L
+        private const val COVER_SETTLE_MS = 80L // after the pause screen's first frame
         private const val RECONCILE_MS = 250L
         private const val GATE_REOPEN_MS = 1_200L
         private const val KILL_RETRY_MS = 60_000L

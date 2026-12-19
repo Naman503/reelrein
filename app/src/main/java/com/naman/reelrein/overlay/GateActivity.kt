@@ -29,6 +29,10 @@ class GateActivity : ComponentActivity() {
             finish()
             return
         }
+        if (Build.VERSION.SDK_INT >= 34) {
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+            overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        }
         show(root)
         Gate.current = WeakReference(this)
         onBackPressedDispatcher.addCallback(this) { back() }
@@ -53,7 +57,9 @@ class GateActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         Gate.resumed = true
-        Gate.onResumed?.invoke()
+        // Tell the service once this screen has really drawn, so the cover can lift right away.
+        val decor = window.decorView
+        decor.post { decor.postOnAnimation { if (Gate.resumed) Gate.onResumed?.invoke() } }
     }
 
     override fun onPause() {
@@ -64,7 +70,13 @@ class GateActivity : ComponentActivity() {
     /** Back = "I don't want to open Instagram". Hooked both ways, as some phones skip one. */
     private fun back() {
         Gate.log("back")
-        Gate.onBack?.invoke() ?: close()
+        val handled = Gate.onBack
+        if (handled != null && !Gate.splash) return handled()
+        // The early screen from bank-safe mode, before ReelRein is awake: Back = leave Instagram.
+        Gate.splash = false
+        startActivity(android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        close()
     }
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
@@ -99,8 +111,10 @@ class GateActivity : ComponentActivity() {
 
     @Suppress("DEPRECATION")
     fun close() {
+        // No slide back to Instagram: it should simply be there.
+        if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         finish()
-        overridePendingTransition(0, android.R.anim.fade_out)
+        overridePendingTransition(0, 0)
     }
 }
 
@@ -114,9 +128,37 @@ object Gate {
     @Volatile var resumed = false
     var log: (String) -> Unit = {}
 
+    /** The empty early screen the bank-safe watcher puts up while ReelRein wakes. */
+    @Volatile var splash = false
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    private val splashTimeout = Runnable { if (splash) close() }
+
+    /**
+     * Instagram just opened and ReelRein is still asleep (bank-safe mode): put the pause
+     * screen's background up now, so Instagram pauses at once. ReelRein fills it in when it
+     * wakes a moment later; if it never does, the screen gives up after a few seconds.
+     */
+    fun showSplash(ctx: android.content.Context) {
+        if (current?.get() != null) return
+        pendingRoot = View(ctx)
+        splash = true
+        open(ctx)
+        main.removeCallbacks(splashTimeout)
+        main.postDelayed(splashTimeout, SPLASH_TIMEOUT_MS)
+    }
+
+    /** ReelRein is awake and has taken over the screen. */
+    fun splashTaken() {
+        splash = false
+        main.removeCallbacks(splashTimeout)
+    }
+
+    private const val SPLASH_TIMEOUT_MS = 6_000L
+
     val showing get() = current?.get() != null
 
     fun close() {
+        splashTaken()
         pendingRoot = null
         current?.get()?.close()
         current = null
