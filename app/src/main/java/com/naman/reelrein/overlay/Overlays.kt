@@ -507,6 +507,7 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
         val pillBox: FrameLayout,
         val limitBar: LimitBar,
         val countdown: TextView,
+        val notice: TextView,
         val config: HudConfig,
         val ring: MiniRing?,
         val reelTime: TextView?,
@@ -667,6 +668,13 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
             visibility = View.GONE
         }
         pill.addView(countdown, LinearLayout.LayoutParams(-2, -2).apply { marginStart = sdp(10) })
+        // A short note that flashes in the pill ("Ad skipped").
+        val notice = text("", 13f * k, Color.WHITE, bold = true).apply {
+            setPadding(sdp(10), sdp(5), sdp(10), sdp(5))
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(accent, accent2)).apply { cornerRadius = sdp(16).toFloat() }
+            visibility = View.GONE
+        }
+        pill.addView(notice, LinearLayout.LayoutParams(-2, -2).apply { marginStart = sdp(10) })
         var speedChip: TextView? = null
         if (config.speed) {
             speedChip = text("2×", 14f * k, Color.WHITE, bold = true).apply { setPadding(sdp(10), sdp(5), sdp(10), sdp(5)) }
@@ -832,7 +840,7 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
             if (panel.visibility != View.VISIBLE) fadeContents(pill, limitBar, config.idleAlpha, realTime(400))
         }
         val views = HudViews(
-            root, pill, pillBox, limitBar, countdown, config, ring, reelTime, todayTime, timeLeft, reels, todayReels, speedChip, brain, brainCount, panelBrain, moodTitle, moodSub,
+            root, pill, pillBox, limitBar, countdown, notice, config, ring, reelTime, todayTime, timeLeft, reels, todayReels, speedChip, brain, brainCount, panelBrain, moodTitle, moodSub,
             panel, pReelTime, pReels, pLeft, pLeftLabel, today, speedOff, speedOn, autoScroll, dim,
         )
         autoScroll?.setOnClickListener {
@@ -949,6 +957,8 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
         h.todayReels?.text = if (h.reels != null) "/ ${s.todayReels}" else "${s.todayReels} today"
 
         h.speedChip?.let { chip ->
+            // "Ad skipped" is flashing in the chip's place.
+            if (h.notice.visibility == View.VISIBLE) { chip.visibility = View.GONE; return@let }
             when (s.speed2x) {
                 null -> chip.visibility = View.GONE
                 true -> {
@@ -1005,6 +1015,7 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
         if (showCountdown) h.countdown.text = s.timeLeft
         if (showCountdown != (h.countdown.visibility == View.VISIBLE)) {
             h.countdown.visibility = if (showCountdown) View.VISIBLE else View.GONE
+            relayout(h)
         }
 
         // A new reel: a small bounce on the counter so you notice it ticking up.
@@ -1027,6 +1038,37 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
         // would take over its duration and overshoot.
         for (i in 0 until pill.childCount) ObjectAnimator.ofFloat(pill.getChildAt(i), View.ALPHA, alpha).setDuration(ms).start()
         ObjectAnimator.ofFloat(bar, View.ALPHA, alpha).setDuration(ms).start()
+    }
+
+    private val hideNotice = Runnable {
+        val h = hud ?: return@Runnable
+        h.notice.animate().alpha(0f).setDuration(200).withEndAction {
+            h.notice.visibility = View.GONE
+            h.state?.let { updateHud(it) } // brings the 2x chip back
+            relayout(h)
+        }.start()
+    }
+
+    /**
+     * The pill's window is WRAP_CONTENT, but an accessibility overlay doesn't grow by itself
+     * when its content gets wider: the last item gets squeezed. Ask for a new size.
+     */
+    private fun relayout(h: HudViews) {
+        h.root.post { runCatching { wm.updateViewLayout(h.root, h.root.layoutParams) } }
+    }
+
+    /** Flash a short note in the pill for a moment. */
+    fun flashPill(text: String) {
+        val h = hud ?: return
+        h.notice.removeCallbacks(hideNotice)
+        h.notice.text = text
+        h.speedChip?.visibility = View.GONE
+        h.notice.alpha = 0f
+        h.notice.visibility = View.VISIBLE
+        h.notice.animate().alpha(1f).setDuration(150).start()
+        relayout(h)
+        wake(h)
+        h.notice.postDelayed(hideNotice, 1_600)
     }
 
     private fun bounce(v: View) {
