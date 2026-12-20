@@ -116,12 +116,39 @@ t_timesup() {
   if adb shell dumpsys audio | grep "AudioPlaybackConfiguration" | grep "u/pid:$uid/" | grep -q "state:started"; then echo "FAIL timesup: Instagram still playing sound"; else echo "PASS timesup: no Instagram sound"; fi
 }
 
+# Hands off for a while: Instagram's Auto scroll moves on by itself; every reel needs 2x again.
+t_passive() {
+  gate_up || in_front com.instagram || open_ig
+  for _ in $(seq 1 16); do gate_up || in_front com.instagram && break; sleep 0.5; done
+  sleep 1; gate_up && { through_gate || return; }
+  in_front com.instagram || { echo "FAIL passive: Instagram never came to the front"; return; }
+  to_reels; mark passive
+  sleep "${WAIT:-75}"
+  in_front com.instagram || { echo "FAIL passive: Instagram left the front"; return; }
+  moves=$(since passive | grep -o "clips_viewer_view_pager.*from=[0-9]*" | grep -o "from=[0-9]*" | uniq | wc -l | tr -d ' ')
+  since passive | grep -oE "ad on screen|skip ad: [a-z ]+|lock on: [A-Z_]+" | sort | uniq -c
+  echo "INFO passive: ~$((moves - 1)) reel changes in ${WAIT:-75} s"
+}
+
+# Recents and straight back (Back on the recents screen returns to Instagram): same session.
+t_recents() {
+  in_front com.instagram || { echo "SKIP recents: Instagram not in front"; return; }
+  mark recents
+  adb shell input keyevent KEYCODE_APP_SWITCH; sleep 1.5
+  in_front com.instagram && { echo "SKIP recents: recents didn't open"; return; }
+  adb shell input keyevent KEYCODE_BACK; sleep 3
+  in_front com.instagram || { echo "FAIL recents: not back in Instagram ($(focus))"; return; }
+  check_not recents "new open"
+  gate_up && echo "FAIL recents: pause screen came back" || echo "PASS recents: no pause screen"
+}
+
 t_session() {
   t_open; through_gate || return
   mark session; to_reels; sleep 5
   check open "onReels=true"
   check session "lock on:"
   t_scroll
+  t_recents
   [ -n "${SHOTS:-}" ] && adb exec-out screencap -p > "$SHOTS/pill-$RUN.png"
   t_shade
 }
@@ -151,6 +178,8 @@ case "${1:-all}" in
   ads) t_ads ;;
   panel) t_panel ;;
   timesup) t_timesup ;;
+  passive) t_passive ;;
+  recents) t_recents ;;
   stats-save) stats_save ;;
   stats-restore) stats_restore ;;
   all) t_session ;;
