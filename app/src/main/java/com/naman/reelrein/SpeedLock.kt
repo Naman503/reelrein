@@ -60,6 +60,9 @@ class SpeedLock(
     private var step = 0
     private var generation = 0
 
+    /** False while this reel is already at 2x or a press is under way: [engage] would do nothing. */
+    val canEngage get() = !active && !busy
+
     /** @param slideDy signed slide distance in px for LOCK (positive = down). */
     fun engage(method: Method, px: Float, py: Float, slideDy: Float) {
         if (active || busy) return

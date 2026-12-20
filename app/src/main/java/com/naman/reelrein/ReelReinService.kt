@@ -918,6 +918,8 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     private val engage = Runnable {
         if (!igInFront || !onReels || waitingForNextReel || overlays.fullShowing) return@Runnable
         if (state.session == null || !speedOn() || autoScroll.running) return@Runnable
+        // Already 2x (a small scroll on the same reel) or a press under way: nothing to check.
+        if (!speed.canEngage) return@Runnable
         // Instagram itself must be in front: a press must never land on the control centre,
         // the notification shade or a share chooser sliding over it.
         val top = topAppPackage()
