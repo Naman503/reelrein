@@ -155,6 +155,25 @@ t_cold() {
   [ "$n" -eq 0 ] && echo "PASS cold: ${R:-5} cold opens, Instagram always under the pause screen" || echo "FAIL cold: home screen came back $n times"
 }
 
+# ReelRein's process dies mid-session (low memory): it must come back to the same session,
+# not a fresh pause screen with a fresh limit.
+t_killed() {
+  gate_up || in_front $IG || open_ig
+  for _ in $(seq 1 16); do gate_up || in_front $IG && break; sleep 0.5; done
+  sleep 1; gate_up && { through_gate || return; }
+  in_front $IG || { echo "FAIL killed: Instagram not in front"; return; }
+  to_reels; sleep 6
+  mark killed
+  pid=$(adb shell pidof $PKG | tr -d '\r')
+  adb shell run-as $PKG kill -9 "$pid"
+  for _ in $(seq 1 30); do sleep 1; p2=$(adb shell pidof $PKG | tr -d '\r'); [ -n "$p2" ] && [ "$p2" != "$pid" ] && break; done
+  sleep 6
+  echo "INFO killed: pid $pid -> ${p2:-none}"
+  since killed | grep -E "enter Instagram|restored|session" | head -5
+  gate_up && echo "FAIL killed: pause screen came back" || echo "PASS killed: no pause screen"
+  in_front $IG && echo "PASS killed: still in Instagram" || echo "FAIL killed: front is $(focus)"
+}
+
 t_session() {
   t_open; through_gate || return
   mark session; to_reels; sleep 5
@@ -162,6 +181,7 @@ t_session() {
   check session "lock on:"
   t_scroll
   t_recents
+  t_killed
   [ -n "${SHOTS:-}" ] && mkdir -p "$SHOTS" && adb exec-out screencap -p > "$SHOTS/pill-$RUN.png"
   t_shade
 }
@@ -194,6 +214,7 @@ case "${1:-all}" in
   passive) t_passive ;;
   recents) t_recents ;;
   cold) t_cold ;;
+  killed) t_killed ;;
   stats-save) stats_save ;;
   stats-restore) stats_restore ;;
   all) t_session ;;

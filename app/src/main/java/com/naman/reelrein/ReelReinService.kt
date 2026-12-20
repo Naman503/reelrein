@@ -67,6 +67,10 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         Usage.start(this)
         Usage.once("setup_accessibility")
         prefs = Keys.prefs(this)
+        if (state.restoreOnce(this)) {
+            debug { "session restored after a restart (${state.session?.usedMs?.div(1000)} s used)" }
+            Usage.count("session_restored")
+        }
         // Connected: normally, or switched on by bank-safe mode. If the last run never reached
         // onDestroy, Android killed it (or it crashed) and has now restarted it.
         val runtime = getSharedPreferences("runtime", MODE_PRIVATE)
@@ -299,6 +303,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
                     if (fromPause && (s == null || s.timesUpShown)) {
                         s?.let { reportSessionEnd(it, "times_up") }
                         state.session = null
+                        state.save(this, inInstagram = false)
                     }
                     leaveInstagram()
                     if (fromPause && state.session == null) killInstagramSoon()
@@ -392,6 +397,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         debug { "enter Instagram: new open" }
         state.session?.let { reportSessionEnd(it, "left") } // away longer than the re-pause time
         state.session = null
+        state.save(this, inInstagram = false)
         state.autoScrollDone = false
         state.autoScrollTries = 0
         state.autoScrollFailedAtReel = -1
@@ -417,6 +423,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         // Locked, then unlocked straight into another app: the time away started at the lock.
         state.lastLeftAt = if (awaySince > 0) awaySince else now()
         awaySince = 0L
+        state.save(this, inInstagram = false)
         handler.removeCallbacks(tick)
         handler.removeCallbacks(surfaceCheck)
         handler.removeCallbacks(engage)
@@ -427,6 +434,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         state.session?.takeIf { it.timesUpShown }?.let {
             reportSessionEnd(it, "times_up")
             state.session = null
+            state.save(this, inInstagram = false)
         }
         setListening(false)
         Usage.flushSoon()
@@ -518,6 +526,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     private fun startSession(limitMs: Long?) {
         overlays.ensureCancelPad() // ready before the first 2x press
         state.session = Session(limitMs)
+        state.save(this, inInstagram = true)
         Usage.count("session_start", props = mapOf(
             "limit" to (limitMs?.let { Buckets.limitMinutes((it / 60_000).toInt()) } ?: "none"),
             "via" to if (limitMs == null) "no_pause" else "pause",
@@ -607,6 +616,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         speed.forget()
         state.session?.let { if (how != null) reportSessionEnd(it, how) else reportSessionEnd(it, "closed") }
         state.session = null
+        state.save(this, inInstagram = false)
         performGlobalAction(GLOBAL_ACTION_HOME)
         killInstagramSoon()
     }
@@ -669,7 +679,10 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             if (s != null && limit != null && !s.timesUpShown && s.usedMs >= limit) showTimesUp(s)
             if (pendingMs >= FLUSH_MS) flushTime()
             // Safety net for a missed "left Instagram" event.
-            if (++ticks % 5 == 0) scheduleReconcile(0) // safety net for a missed change
+            if (++ticks % 5 == 0) {
+                scheduleReconcile(0) // safety net for a missed change
+                state.save(this@ReelReinService, inInstagram = true)
+            }
             refreshHud()
             handler.postDelayed(this, 1_000)
         }
@@ -1299,6 +1312,8 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             val p = Keys.prefs(ctx)
             if (!p.getBoolean(Keys.INTERCEPT, true)) return false
             val relock = p.getInt(Keys.RELOCK_SECONDS, DEFAULT_RELOCK_S) * 1_000L
+            // The watcher may ask before the service is up in a freshly restarted process.
+            if (SessionState.restoreOnce(ctx)) debugLog(ctx, "session restored after a restart (asked by the watcher)")
             return !SessionState.stillSameSession(relock)
         }
 
@@ -1326,7 +1341,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         private const val RT_ALIVE = "service_alive"
         const val DEFAULT_RELOCK_S = 10               // leave and come back within this = same session
         private const val SLEEP_AFTER_MS = 5_000L     // bank-safe: switch off this long after leaving
-        private const val FLUSH_MS = 30_000L
+        private const val FLUSH_MS = 10_000L
         private const val SETTLE_MS = 300L            // quiet time after the last scroll before 2x
         private const val AD_SKIP_DELAY_MS = 500L     // a beat on the ad before moving past it
         private const val RETRY_MS = 400L

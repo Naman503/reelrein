@@ -47,4 +47,61 @@ object SessionState {
     /** The pill was hidden from its panel; it comes back next session. */
     var hudHidden = false
     val counter = ReelCounter()
+
+    // ---------------- surviving a process restart ----------------
+    // Android can kill ReelRein mid-session (low memory). Without this, it would come back to a
+    // fresh pause screen and a fresh limit: an annoyance, and a way around the limit.
+
+    private var restored = false
+
+    /**
+     * Save the session. [inInstagram]: Instagram is in front now, so if the process dies before
+     * the next save, count it as left at this moment.
+     */
+    fun save(ctx: android.content.Context, inInstagram: Boolean) {
+        val s = session
+        val e = ctx.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
+        if (s == null) {
+            e.clear().apply()
+            return
+        }
+        val wallNow = System.currentTimeMillis()
+        val leftWall = if (inInstagram) wallNow
+            else wallNow - (android.os.SystemClock.elapsedRealtime() - lastLeftAt).coerceAtLeast(0)
+        e.putBoolean("has", true)
+            .putLong("limit", s.limitMs ?: -1L)
+            .putLong("used", s.usedMs)
+            .putLong("reel", s.reelMs)
+            .putInt("reels", s.reels)
+            .putBoolean("times_up", s.timesUpShown)
+            .putBoolean("auto_done", autoScrollDone)
+            .putBoolean("hud_hidden", hudHidden)
+            .putLong("left_wall", leftWall)
+            .apply()
+    }
+
+    /** Once per process: bring back a session saved before Android killed it. True if one came back. */
+    fun restoreOnce(ctx: android.content.Context): Boolean {
+        if (restored) return false
+        restored = true
+        if (session != null) return false
+        val p = ctx.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+        if (!p.getBoolean("has", false)) return false
+        val ago = System.currentTimeMillis() - p.getLong("left_wall", 0)
+        if (ago < 0 || ago > MAX_RESTORE_MS) return false // clock changed, or long gone anyway
+        session = Session(p.getLong("limit", -1L).takeIf { it >= 0 }).apply {
+            usedMs = p.getLong("used", 0)
+            reelMs = p.getLong("reel", 0)
+            reels = p.getInt("reels", 0)
+            // Died on the time's-up screen: it shows again, the limit still applies.
+            timesUpShown = false
+        }
+        autoScrollDone = p.getBoolean("auto_done", false)
+        hudHidden = p.getBoolean("hud_hidden", false)
+        lastLeftAt = android.os.SystemClock.elapsedRealtime() - ago
+        return true
+    }
+
+    private const val PREFS = "session"
+    private const val MAX_RESTORE_MS = 60 * 60_000L
 }

@@ -67,7 +67,9 @@ object IgSignatures {
      * menu, the report flow. ReelRein never presses while one is open: a held press would land
      * on a menu item instead of the video.
      */
-    val SHEET_MARKERS = MENU_MARKERS + listOf("Dismiss", "Report", "Not interested", "Interested", "Why you're seeing this post", "Copy link")
+    // Not "Not interested" / "Interested": Instagram also shows those as a small inline
+    // feedback bar under ordinary reels, which isn't a sheet (the real menu has "Report" too).
+    val SHEET_MARKERS = MENU_MARKERS + listOf("Dismiss", "Report", "Why you're seeing this post", "Copy link")
 
     /** Exact labels and call-to-action buttons on ad reels. ReelRein never presses on these. */
     val AD_LABELS = listOf(
