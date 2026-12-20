@@ -371,6 +371,13 @@ private fun TodayCard(days: List<DayStat>) {
             StatTile(R.drawable.ic_today, formatDuration(today.ms), "in Instagram", Modifier.weight(1f))
             StatTile(R.drawable.ic_login, today.opens.toString(), "opens", Modifier.weight(1f))
         }
+        // What ReelRein did for you: shown once there's something to show.
+        if (today.fastMs >= 60_000 || today.adsSkipped > 0) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                StatTile(R.drawable.ic_bolt, formatDuration(today.fastMs), "saved by 2×", Modifier.weight(1f))
+                StatTile(R.drawable.ic_fast_forward, today.adsSkipped.toString(), "ads skipped", Modifier.weight(1f))
+            }
+        }
         HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
         Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Last 7 days", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))

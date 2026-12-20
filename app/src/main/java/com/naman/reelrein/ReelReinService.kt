@@ -49,6 +49,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
     private var lastTick = 0L
     private var pendingMs = 0L
     private var pendingReelMs = 0L
+    private var pending2xMs = 0L
     private var ticks = 0
     private var onReels = false
 
@@ -686,11 +687,14 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         if (onReels) {
             s.reelMs += d
             pendingReelMs += d
+            if (speedOn() && speed.active) pending2xMs += d
         }
     }
 
     private fun flushTime() {
         stats.addTimeMs(pendingMs, pendingReelMs)
+        stats.add2xMs(pending2xMs)
+        pending2xMs = 0
         Usage.minutes("instagram_minutes", pendingMs)
         Usage.minutes("reel_minutes", pendingReelMs)
         pendingMs = 0
@@ -1160,6 +1164,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
                 speedLockOn = speedOn(),
                 autoScroll = prefs.getBoolean(Keys.AUTO_SCROLL, false),
                 adsSkipped = stats.adsSkippedToday(),
+                savedByFast = (stats.fastMsToday() + pending2xMs).let { if (it >= 60_000) formatDuration(it) else null },
                 mood = brainMood(),
             ),
         )

@@ -61,6 +61,7 @@ data class HudState(
     val autoScroll: Boolean,
     val mood: Int = 0,             // brain pal mood, 0 happy .. 3 fried
     val adsSkipped: Int = 0,       // ads moved past today
+    val savedByFast: String? = null, // time 2x saved today (from 1 minute)
 )
 
 interface HudActions {
@@ -991,8 +992,13 @@ class Overlays(private val service: AccessibilityService, private val onFullShow
             setTextColor(if (s.warning) warn else textColor)
         }
         h.pLeftLabel?.text = if (s.timeLeft != null) "left" else "no limit"
+        // Line 2 holds what ReelRein did for you today: ads skipped, time 2x saved.
+        val extras = listOfNotNull(
+            s.adsSkipped.takeIf { it > 0 }?.let { "${plural(it, "ad")} skipped" },
+            s.savedByFast?.let { "2× saved you $it" },
+        )
         h.today?.text = "Today  ${s.todayReelTime} on reels · ${plural(s.todayReels, "reel")} · ${plural(s.todayOpens, "open")}" +
-            if (s.adsSkipped > 0) " · ${plural(s.adsSkipped, "ad")} skipped" else ""
+            if (extras.isEmpty()) "" else "\n" + extras.joinToString(" · ")
         h.speedOff?.let { styleSegment(it, !s.speedLockOn) }
         h.speedOn?.let { styleSegment(it, s.speedLockOn) }
         h.autoScroll?.apply {

@@ -120,7 +120,10 @@ data class HudConfig(
     }
 }
 
-data class DayStat(val date: LocalDate, val opens: Int, val reels: Int, val ms: Long, val reelMs: Long)
+data class DayStat(
+    val date: LocalDate, val opens: Int, val reels: Int, val ms: Long, val reelMs: Long,
+    val adsSkipped: Int = 0, val fastMs: Long = 0,
+)
 
 /**
  * Daily totals only: opens, reels, foreground time, "+5 min" extensions.
@@ -149,6 +152,13 @@ class StatsStore(ctx: Context) {
     fun addReels(n: Int) = addInt("reels", n)
     fun addAdSkipped() = addInt("ads_skipped", 1)
     fun adsSkippedToday(): Int = p.getInt(key(LocalDate.now(), "ads_skipped"), 0)
+    /** Time watched with 2x locked. Watching at 2x covers twice the video, so this is also the time saved. */
+    fun add2xMs(ms: Long) {
+        if (ms <= 0) return
+        val k = key(LocalDate.now(), "fast_ms")
+        p.edit().putLong(k, p.getLong(k, 0) + ms).apply()
+    }
+    fun fastMsToday(): Long = p.getLong(key(LocalDate.now(), "fast_ms"), 0)
     /** Time with Instagram in front, and the part of it spent on Reels. */
     fun addTimeMs(ms: Long, reelMs: Long) {
         if (ms <= 0 && reelMs <= 0) return
@@ -165,6 +175,8 @@ class StatsStore(ctx: Context) {
         reels = p.getInt(key(d, "reels"), 0),
         ms = p.getLong(key(d, "ms"), 0),
         reelMs = p.getLong(key(d, "reel_ms"), 0),
+        adsSkipped = p.getInt(key(d, "ads_skipped"), 0),
+        fastMs = p.getLong(key(d, "fast_ms"), 0),
     )
 
     fun lastDays(n: Int): List<DayStat> {

@@ -95,7 +95,7 @@ t_panel() {
   sleep 1; gate_up && { through_gate || return; }
   to_reels; sleep 2
   safe_tap com.instagram 540 173; sleep 1.2
-  [ -n "${SHOTS:-}" ] && adb exec-out screencap -p > "$SHOTS/panel-$RUN.png" && echo "INFO panel: $SHOTS/panel-$RUN.png"
+  [ -n "${SHOTS:-}" ] && mkdir -p "$SHOTS" && adb exec-out screencap -p > "$SHOTS/panel-$RUN.png" && echo "INFO panel: $SHOTS/panel-$RUN.png"
   safe_tap com.instagram 540 173
 }
 
@@ -162,7 +162,7 @@ t_session() {
   check session "lock on:"
   t_scroll
   t_recents
-  [ -n "${SHOTS:-}" ] && adb exec-out screencap -p > "$SHOTS/pill-$RUN.png"
+  [ -n "${SHOTS:-}" ] && mkdir -p "$SHOTS" && adb exec-out screencap -p > "$SHOTS/pill-$RUN.png"
   t_shade
 }
 
