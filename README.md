@@ -87,11 +87,12 @@ ReelRein sits next to Instagram and fixes all four. **Nothing it sees on screen 
 |---|---|
 | 🌬️ **Pause before opening** | An hourglass and a breath every time Instagram opens, then how many times you've tried to open it in the last 24 hours. It can get longer with each open today. Shows how many times you've opened it today and how long you've spent on Reels. |
 | ⏱️ **A limit you choose** | Turn a round dial from 1 to 50 minutes (or tap 5 / 10 / 15 / 30). When time's up you either close Instagram or choose a new limit. There's no "just 5 more" button. |
-| 🎬 **Live counter pill** | Time spent on Reels and reels watched, floating over Instagram. The ring fills as your limit runs out and turns amber in the last minute. |
+| 🎬 **Live counter pill** | Time spent on Reels and reels watched, floating over Instagram. A thin bar (or ring) fills as your limit runs out, turns amber in the last minute and a countdown appears. The counter bounces on every new reel. Hidden on the lock screen. |
 | 🧠 **Brain pal** | A little brain on a cream pill counts today's reels and its mood follows them: happy, tired, worried, then fried. Set a **daily reel cap** and at the cap Instagram pauses with "Your brain is full". |
 | 🎛️ **Control panel** | Tap the pill for session and today stats, a 1× / 2× switch, Auto scroll, Change limit, Hide pill and End session. |
 | 🎨 **Fully customisable** | Choose which numbers the pill shows, its size, style (solid / glass / outline), how far it fades when idle, what a tap does and which panel sections appear. There's a live preview in the app. |
 | ⚡ **Every reel at 2×** | Uses Instagram's own "hold, slide down to lock 2×", once per reel. It waits for Instagram's hint before sliding, confirms the lock, skips ads, and never turns a press into a tap. |
+| ⏭️ **Skip ads** | Ad reels are moved past half a second after they show, with Instagram's own "next" action (the one screen readers use). Nothing on the ad is ever touched. Shows "Ad skipped" in the pill and counts them in the panel. |
 | 🔁 **Auto scroll every session** | Switches on Instagram's own Auto scroll (⋯ → Playback) at the start of each session. It reads the switch first, so it never turns it off by mistake. |
 | 🏦 **Bank-safe mode** | Optional. Accessibility is switched off whenever Instagram is closed, so banking apps that refuse to run with accessibility services work normally. |
 | 🔒 **Private by design** | No accounts, no ads. It never reads captions, comments, usernames or messages. Anonymous usage counts can be switched off (and deleted) in Privacy. |
@@ -120,10 +121,11 @@ The attempts screen also shows today at a glance: time on Reels, reels watched, 
 
 ### Counter pill and panel
 - The pill shows time on Reels this session, reels this session and the 2× status. Optional extras: reels today, time on Reels today and time left.
-- **Drag** it anywhere; it stays there. It fades when idle and brightens on every new reel.
+- **Drag** it anywhere; it stays there (it stays on screen and snaps to the middle when close). Its numbers fade when idle and brighten on every new reel.
+- A thin bar along its bottom shows how much of your limit is used; in the last minute it turns amber and a countdown chip appears.
 - **Tap** opens the panel (or, if you prefer, toggles 2× or does nothing):
   - **This session:** time on Reels, reels watched, time left
-  - **Today:** time on Reels, reels watched, opens
+  - **Today:** time on Reels, reels watched, opens, ads skipped
   - **Playback:** 1× / 2× every reel, Auto scroll on/off
   - **Change limit** (counted from now), **Hide pill** (until the next session), **End session**
 - Everything is configurable under **Counter pill** in the app, with a live preview.
@@ -138,7 +140,8 @@ Instagram's own 2× works like this: hold the edge of a reel, then **slide down 
    - No hint (a photo, an ad, a live video): it cancels.
 3. It **confirms** with Instagram's "Locked at 2x speed" toast or, failing that, a second check. The pill shows 2× only once it's sure.
 4. A press that nothing claimed is **cancelled, never lifted**. Lifting would count as a tap, and on an ad that opens the Play Store.
-5. **Ads are skipped** entirely ("Ad", "Sponsored", "Install now", "Learn more"…).
+5. **Ads are never pressed** ("Ad", "Sponsored", "Install now", "Learn more"…), and with **Skip ads** on they're moved past automatically.
+6. **Nothing is pressed** unless Instagram itself is in front, with no menu or sheet open (control centre, notification shade, share sheet, ⋯ menu).
 
 Your own taps and swipes are never blocked: once locked, nothing stays pressed. Tap the pill's **1×** for normal speed. If your Instagram has no lock gesture, switch to the **Hold** method in settings. You can move the press point if it ever lands on a button.
 
@@ -148,7 +151,7 @@ At the start of every session, ReelRein switches on Instagram's own Auto scroll:
 - It reads the real toggle first, so an already-on switch is left alone.
 - It closes the menus afterwards.
 
-It makes one attempt per session. If anything isn't where it expects, it backs out.
+If anything isn't where it expects, it backs out (closing only its own menus), and tries once more on a later reel.
 
 ### Stats
 - **Today:** time on Reels, reels watched, time in Instagram, opens.
