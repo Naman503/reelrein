@@ -168,6 +168,21 @@ object Gate {
         resumed = false
     }
 
+    /**
+     * Bring Instagram to the front from this screen, like a tap on its icon: same place, no
+     * restart. Needed after a cold start: Instagram's first screen hands over to its main one,
+     * and Android blocks that while this screen is in front, so closing this screen alone
+     * could land on the home screen. False if the screen isn't up or the launch failed.
+     */
+    fun bringInstagramForward(): Boolean {
+        val act = current?.get() ?: return false
+        val intent = act.packageManager.getLaunchIntentForPackage(com.naman.reelrein.IgSignatures.PACKAGE) ?: return false
+        intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION)
+        val opts = android.app.ActivityOptions.makeCustomAnimation(act, 0, 0).toBundle()
+        return runCatching { act.startActivity(intent, opts) }
+            .onFailure { com.naman.reelrein.telemetry.Usage.nonFatal("ig_forward", it) }.isSuccess
+    }
+
     /** Open (or bring back to the front) the gate screen with [pendingRoot]. */
     fun open(ctx: android.content.Context) {
         val intent = android.content.Intent(ctx, GateActivity::class.java).addFlags(

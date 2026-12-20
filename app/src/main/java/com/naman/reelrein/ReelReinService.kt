@@ -628,6 +628,8 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
 
     /** "Open Instagram for N min" / Continue: our screen closes and Instagram resumes underneath. */
     private fun backToInstagram() {
+        val forwarded = Gate.bringInstagramForward()
+        debug { "back to Instagram (brought forward=$forwarded)" }
         overlays.hideFull()
         // Instagram should simply be there under the pause screen. If Android brought back
         // the home screen instead (seen after a cold start under the early screen), bring

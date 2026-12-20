@@ -142,6 +142,19 @@ t_recents() {
   gate_up && echo "FAIL recents: pause screen came back" || echo "PASS recents: no pause screen"
 }
 
+# Cold opens (Instagram fully stopped): after Open, Instagram must be right there, no home-screen flash.
+t_cold() {
+  mark cold
+  for i in $(seq 1 "${R:-5}"); do
+    home; adb shell am force-stop $IG; sleep 12
+    open_ig
+    for _ in $(seq 1 16); do gate_up && break; sleep 0.5; done
+    through_gate || { echo "FAIL cold: run $i"; continue; }
+  done
+  n=$(since cold | grep -c "wasn't under the pause screen")
+  [ "$n" -eq 0 ] && echo "PASS cold: ${R:-5} cold opens, Instagram always under the pause screen" || echo "FAIL cold: home screen came back $n times"
+}
+
 t_session() {
   t_open; through_gate || return
   mark session; to_reels; sleep 5
@@ -180,6 +193,7 @@ case "${1:-all}" in
   timesup) t_timesup ;;
   passive) t_passive ;;
   recents) t_recents ;;
+  cold) t_cold ;;
   stats-save) stats_save ;;
   stats-restore) stats_restore ;;
   all) t_session ;;
