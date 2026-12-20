@@ -55,10 +55,11 @@ object SessionState {
     private var restored = false
 
     /**
-     * Save the session. [inInstagram]: Instagram is in front now, so if the process dies before
-     * the next save, count it as left at this moment.
+     * Save the session. [inInstagram]: Instagram is in front and in use now, so if the process
+     * dies before the next save, count it as left at this moment. [awaySince]: the phone was
+     * locked in Instagram at this elapsedRealtime: that's when the user left, not "now".
      */
-    fun save(ctx: android.content.Context, inInstagram: Boolean) {
+    fun save(ctx: android.content.Context, inInstagram: Boolean, awaySince: Long = 0L) {
         val s = session
         val e = ctx.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit()
         if (s == null) {
@@ -66,8 +67,12 @@ object SessionState {
             return
         }
         val wallNow = System.currentTimeMillis()
-        val leftWall = if (inInstagram) wallNow
-            else wallNow - (android.os.SystemClock.elapsedRealtime() - lastLeftAt).coerceAtLeast(0)
+        val elapsed = android.os.SystemClock.elapsedRealtime()
+        val leftWall = when {
+            awaySince > 0 -> wallNow - (elapsed - awaySince).coerceAtLeast(0)
+            inInstagram -> wallNow
+            else -> wallNow - (elapsed - lastLeftAt).coerceAtLeast(0)
+        }
         e.putBoolean("has", true)
             .putLong("limit", s.limitMs ?: -1L)
             .putLong("used", s.usedMs)
@@ -77,6 +82,7 @@ object SessionState {
             .putBoolean("auto_done", autoScrollDone)
             .putBoolean("hud_hidden", hudHidden)
             .putLong("left_wall", leftWall)
+            .putBoolean("in_ig", inInstagram && awaySince == 0L)
             .apply()
     }
 
@@ -98,10 +104,17 @@ object SessionState {
         }
         autoScrollDone = p.getBoolean("auto_done", false)
         hudHidden = p.getBoolean("hud_hidden", false)
-        lastLeftAt = android.os.SystemClock.elapsedRealtime() - ago
+        // Killed while in use: Android needs a few seconds to restart ReelRein, and that time
+        // shouldn't run out a short re-pause time (10 s by default). Up to RESTART_ALLOWANCE_MS
+        // of the gap is forgiven; any longer and the normal re-pause rule applies.
+        val away = if (p.getBoolean("in_ig", false)) (ago - RESTART_ALLOWANCE_MS).coerceAtLeast(0) else ago
+        lastLeftAt = android.os.SystemClock.elapsedRealtime() - away
+        // The reel on screen was already counted before the restart.
+        counter.markEntered()
         return true
     }
 
     private const val PREFS = "session"
     private const val MAX_RESTORE_MS = 60 * 60_000L
+    private const val RESTART_ALLOWANCE_MS = 30_000L
 }

@@ -681,7 +681,8 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
             // Safety net for a missed "left Instagram" event.
             if (++ticks % 5 == 0) {
                 scheduleReconcile(0) // safety net for a missed change
-                state.save(this@ReelReinService, inInstagram = true)
+                // Locked in Instagram: the user left when the screen went off.
+                state.save(this@ReelReinService, inInstagram = awaySince == 0L && !screenLocked, awaySince = awaySince)
             }
             refreshHud()
             handler.postDelayed(this, 1_000)
