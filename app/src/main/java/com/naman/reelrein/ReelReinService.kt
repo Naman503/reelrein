@@ -128,6 +128,9 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         }
         if (!keyguardLocked() && topAppPackage() == IgSignatures.PACKAGE && pauseNeededOnEnter()) overlays.showCover()
         scheduleReconcile(0)
+        // Woken for nothing (or switched on while the watcher was away): go back to sleep.
+        // Entering Instagram cancels this.
+        if (prefs.getBoolean(Keys.BANK_SAFE, false) && LaunchWatcher.ready(this)) handler.postDelayed(sleep, IDLE_SLEEP_MS)
     }
 
     // ---------------- screen lock ----------------
@@ -1342,6 +1345,7 @@ class ReelReinService : AccessibilityService(), SharedPreferences.OnSharedPrefer
         private const val RT_ALIVE = "service_alive"
         const val DEFAULT_RELOCK_S = 10               // leave and come back within this = same session
         private const val SLEEP_AFTER_MS = 5_000L     // bank-safe: switch off this long after leaving
+        private const val IDLE_SLEEP_MS = 20_000L
         private const val FLUSH_MS = 10_000L
         private const val SETTLE_MS = 300L            // quiet time after the last scroll before 2x
         private const val AD_SKIP_DELAY_MS = 500L     // a beat on the ad before moving past it

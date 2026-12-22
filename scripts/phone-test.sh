@@ -174,6 +174,24 @@ t_killed() {
   in_front $IG && echo "PASS killed: still in Instagram" || echo "FAIL killed: front is $(focus)"
 }
 
+# The watcher is killed (low memory) just as Instagram opens: Instagram must still get the pause
+# screen, late if need be. Also times how long the watcher stays dead when nothing else happens.
+t_missed() {
+  home; sleep 7
+  mark missed
+  adb shell "run-as $PKG kill -9 \$(pidof $PKG)"; t0=$(date +%s); open_ig
+  for _ in $(seq 1 30); do gate_up && break; sleep 0.7; done
+  gate_up && echo "PASS missed: pause screen after $(( $(date +%s) - t0 )) s" || echo "FAIL missed: Instagram stayed unguarded"
+  home; sleep 7
+  for i in 1 2; do
+    adb shell "run-as $PKG kill -9 \$(pidof $PKG)"; t0=$(date +%s)
+    for _ in $(seq 1 25); do sleep 1; [ -n "$(adb shell pidof $PKG | tr -d '\r')" ] && break; done
+    [ -n "$(adb shell pidof $PKG | tr -d '\r')" ] && echo "PASS missed: watcher back $(( $(date +%s) - t0 )) s after kill $i" || echo "FAIL missed: watcher still dead"
+    sleep 1
+  done
+  since missed | grep -E "watcher|bank-safe" | cut -c1-110
+}
+
 t_session() {
   t_open; through_gate || return
   mark session; to_reels; sleep 5
@@ -215,6 +233,7 @@ case "${1:-all}" in
   recents) t_recents ;;
   cold) t_cold ;;
   killed) t_killed ;;
+  missed) t_missed ;;
   stats-save) stats_save ;;
   stats-restore) stats_restore ;;
   all) t_session ;;

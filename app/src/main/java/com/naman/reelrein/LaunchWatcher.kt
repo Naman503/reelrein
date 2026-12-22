@@ -30,24 +30,43 @@ import android.os.Process
  * see no accessibility service from ReelRein. This small foreground service notices Instagram
  * coming to the front and switches the accessibility service back on.
  *
- * Cost: one in-memory usage-events query every 0.3 s, and only while the screen is on.
+ * Cost: one in-memory usage-events query every 0.2 s, and only while the screen is on.
+ *
+ * Phones kill and freeze this service (vivo does both, several times a day), so it never relies
+ * on having seen Instagram open: every look asks whether Instagram is in front *now*
+ * ([FrontTracker]), and [Reviver] starts it again shortly after a kill.
  */
 class LaunchWatcher : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var usm: UsageStatsManager
+    private lateinit var power: PowerManager
     private var lastChecked = 0L
+    private var lastLateWake = 0L
+    private var lateWakeGap = LATE_WAKE_EVERY_MS
+    private var lastArmed = 0L
+    private var armedOn = false
+    private var front = FrontTracker(IgSignatures.PACKAGE)
 
     private val poll = object : Runnable {
         override fun run() {
-            check()
-            handler.postDelayed(this, POLL_MS)
+            // Never stops: with the screen off it only looks, now and then, whether it's back on.
+            // A missed "screen on" (the process was frozen) must not leave Instagram unguarded.
+            val on = power.isInteractive
+            if (on) check()
+            val t = android.os.SystemClock.elapsedRealtime()
+            if (lastArmed == 0L || on != armedOn || t - lastArmed >= if (on) Reviver.AFTER_MS / 2 else Reviver.AFTER_OFF_MS / 2) {
+                lastArmed = t
+                armedOn = on
+                Reviver.arm(this@LaunchWatcher, on)
+            }
+            handler.postDelayed(this, if (on) POLL_MS else POLL_OFF_MS)
         }
     }
 
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             handler.removeCallbacks(poll)
-            if (intent.action == Intent.ACTION_SCREEN_ON) handler.post(poll)
+            handler.post(poll)
         }
     }
 
@@ -57,6 +76,7 @@ class LaunchWatcher : Service() {
     override fun onCreate() {
         super.onCreate()
         usm = getSystemService(UsageStatsManager::class.java)
+        power = getSystemService(PowerManager::class.java)
         com.naman.reelrein.telemetry.Usage.start(this)
         com.naman.reelrein.telemetry.Usage.count("watcher_started")
         runCatching { startInForeground() }.onFailure {
@@ -71,9 +91,13 @@ class LaunchWatcher : Service() {
         registerReceiver(screen, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_DREAMING_STOPPED)
         })
-        lastChecked = System.currentTimeMillis() - 2_000
-        if (getSystemService(PowerManager::class.java).isInteractive) handler.post(poll)
+        // Instagram may have been open for a while already (often what got us killed).
+        lastChecked = System.currentTimeMillis() - FIRST_LOOK_BACK_MS
+        ReelReinService.debugLog(this, "watcher started")
+        handler.post(poll)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
@@ -96,24 +120,48 @@ class LaunchWatcher : Service() {
 
     private fun check() {
         val now = System.currentTimeMillis()
-        val events = runCatching { usm.queryEvents(lastChecked, now) }.getOrNull() ?: return
+        // Reads overlap: Android can write an event slightly after its own timestamp.
+        if (now < lastChecked - OVERLAP_MS) front = FrontTracker(IgSignatures.PACKAGE) // the clock was moved back
+        val from = minOf(lastChecked, now) - OVERLAP_MS
+        val events = runCatching { usm.queryEvents(from, now) }.getOrNull() ?: return
         lastChecked = now
         val e = UsageEvents.Event()
-        var instagramOpened = false
+        var opened = false
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
-            if (e.packageName == IgSignatures.PACKAGE && e.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
-                instagramOpened = true
+            val pkg = e.packageName ?: continue
+            when (e.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED ->
+                    if (front.resumed(pkg, e.className, e.timeStamp)) opened = now - e.timeStamp < FRESH_MS
+                UsageEvents.Event.ACTIVITY_PAUSED -> front.paused(pkg, e.className, e.timeStamp)
             }
         }
-        if (instagramOpened && !A11yToggle.isEnabled(this)) {
-            // Pause screen first (Instagram pauses behind it), then wake ReelRein to fill it in.
-            val early = ReelReinService.pauseNeeded(this) && android.provider.Settings.canDrawOverlays(this)
-            if (early) com.naman.reelrein.overlay.Gate.showSplash(this)
-            val ok = A11yToggle.enable(this)
-            ReelReinService.debugLog(this, "bank-safe: Instagram opened, waking ReelRein (early screen=$early)")
-            com.naman.reelrein.telemetry.Usage.count("bank_safe_wake", props = mapOf("ok" to ok.toString()))
+        if (opened || !front.inFront) {
+            lastLateWake = 0L
+            lateWakeGap = LATE_WAKE_EVERY_MS
         }
+        if (!front.inFront || A11yToggle.isEnabled(this)) return
+        if (!opened) {
+            // In front and unguarded, but the opening itself was missed. Less and less often, in
+            // case ReelRein has its own reason to be asleep (the other half of a split screen).
+            val t = android.os.SystemClock.elapsedRealtime()
+            if (lastLateWake != 0L && t - lastLateWake < lateWakeGap) return
+            if (getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked) return
+            if (lastLateWake != 0L) lateWakeGap = (lateWakeGap * 2).coerceAtMost(LATE_WAKE_MAX_MS)
+            lastLateWake = t
+        }
+        wake(late = !opened)
+    }
+
+    private fun wake(late: Boolean) {
+        // Pause screen first (Instagram pauses behind it), then wake ReelRein to fill it in.
+        // Not on a late wake: ReelRein itself checks first that Instagram really is what's on screen.
+        val early = !late && ReelReinService.pauseNeeded(this) && android.provider.Settings.canDrawOverlays(this)
+        if (early) com.naman.reelrein.overlay.Gate.showSplash(this)
+        val ok = A11yToggle.enable(this)
+        val what = if (late) "Instagram was already open" else "Instagram opened"
+        ReelReinService.debugLog(this, "bank-safe: $what, waking ReelRein (early screen=$early)")
+        com.naman.reelrein.telemetry.Usage.count("bank_safe_wake", props = mapOf("ok" to ok.toString()))
     }
 
     private fun startInForeground() {
@@ -146,6 +194,12 @@ class LaunchWatcher : Service() {
         private const val CHANNEL = "bank_safe"
         private const val NOTIFICATION_ID = 7
         private const val POLL_MS = 200L
+        private const val POLL_OFF_MS = 5_000L
+        private const val OVERLAP_MS = 1_500L
+        private const val FRESH_MS = 3_000L
+        private const val FIRST_LOOK_BACK_MS = 2 * 60 * 60_000L
+        private const val LATE_WAKE_EVERY_MS = 30_000L
+        private const val LATE_WAKE_MAX_MS = 10 * 60_000L
 
         /** The watcher is running in this process right now (it dies with the process). */
         @Volatile var alive = false
@@ -185,10 +239,51 @@ class LaunchWatcher : Service() {
                     }
             } else {
                 Watchdog.cancel(ctx)
+                Reviver.cancel(ctx)
                 ctx.stopService(intent)
                 // Leaving bank-safe mode: the service should simply stay on from now on.
                 if (switchedOff && A11yToggle.canToggle(ctx)) A11yToggle.enable(ctx)
             }
+        }
+    }
+}
+
+/**
+ * A dead man's switch. While the watcher runs it keeps pushing this alarm into the future; if
+ * it's killed, the alarm goes off and starts it again. Android's own restart takes up to a
+ * quarter of an hour after a few kills. The alarm never wakes a sleeping phone.
+ */
+class Reviver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (!Keys.prefs(context).getBoolean(Keys.BANK_SAFE, false)) return
+        arm(context, context.getSystemService(PowerManager::class.java).isInteractive)
+        if (LaunchWatcher.alive) return
+        ReelReinService.debugLog(context, "watcher was gone, starting it again")
+        LaunchWatcher.sync(context)
+    }
+
+    companion object {
+        const val AFTER_MS = 15_000L
+        const val AFTER_OFF_MS = 60_000L
+
+        private fun intent(ctx: Context) = PendingIntent.getBroadcast(
+            ctx, 0, Intent(ctx, Reviver::class.java).addFlags(Intent.FLAG_RECEIVER_FOREGROUND),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        fun arm(ctx: Context, screenOn: Boolean) {
+            val am = ctx.getSystemService(android.app.AlarmManager::class.java) ?: return
+            val at = android.os.SystemClock.elapsedRealtime() + if (screenOn) AFTER_MS else AFTER_OFF_MS
+            // Exact alarms are allowed for apps exempt from battery optimization (part of setup).
+            val exact = Build.VERSION.SDK_INT < Build.VERSION_CODES.S || am.canScheduleExactAlarms()
+            runCatching {
+                if (exact) am.setExact(android.app.AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
+                else am.set(android.app.AlarmManager.ELAPSED_REALTIME, at, intent(ctx))
+            }.onFailure { com.naman.reelrein.telemetry.Usage.nonFatal("reviver_arm", it) }
+        }
+
+        fun cancel(ctx: Context) {
+            ctx.getSystemService(android.app.AlarmManager::class.java)?.cancel(intent(ctx))
         }
     }
 }

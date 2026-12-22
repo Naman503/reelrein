@@ -20,6 +20,12 @@ stats pill over Reels, keeps Instagram's 2x on, switches on Auto scroll and skip
   Uninstall, and leave "Ignore risks" to the owner.
 - Run the script with bash (zsh's word splitting and grep wrapper break its helpers).
 
+## Bank-safe watcher (why it recovers by itself)
+vivo kills the process for low memory ~8 times a day and freezes it with the screen off. So
+`LaunchWatcher` asks "is Instagram in front now?" (`FrontTracker`) rather than waiting for the
+open event, and the `Reviver` alarm restarts it ~15 s after a kill (Android's own restart took
+9-14 min). Test: `scripts/phone-test.sh missed`.
+
 ## Safety rules for gestures on Instagram
 - Never press on ads (`isAdOnScreen` walks visible nodes; text search misses the "Ad" label),
   never while a sheet/menu is open, never unless Instagram is the top app.
